@@ -4,6 +4,7 @@ import logging
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import discord
 import pytest
@@ -137,6 +138,64 @@ async def test_presenter_initial_followup_and_notification() -> None:
     await presenter.notify(1, "Notice", "Body")
     await presenter.notify(2, "Ignored", "Body")
     assert len(channel.messages) == 1
+
+
+@pytest.mark.parametrize("done", [False, True])
+@pytest.mark.parametrize("ephemeral", [False, True])
+async def test_plain_response_omits_view(done: bool, ephemeral: bool) -> None:
+    presenter = DefaultPresenter()
+    interaction = SimpleNamespace(
+        response=Response(done),
+        followup=Sender(),
+        original_response=AsyncMock(),
+    )
+
+    await presenter.respond(interaction, "Settings saved", "DJ role updated.", ephemeral=ephemeral)
+
+    sender = interaction.followup if done else interaction.response
+    assert len(sender.messages) == 1
+    sent = sender.messages[0]
+    assert sent["embed"].title == "Settings saved"
+    assert sent["embed"].description == "DJ role updated."
+    assert sent["ephemeral"] is ephemeral
+    assert "view" not in sent
+    assert "wait" not in sent
+    interaction.original_response.assert_not_awaited()
+
+
+@pytest.mark.parametrize("done", [False, True])
+@pytest.mark.parametrize("ephemeral", [False, True])
+async def test_paginated_response_preserves_view_and_message(done: bool, ephemeral: bool) -> None:
+    presenter = DefaultPresenter()
+    message = SimpleNamespace(edit=AsyncMock())
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=42),
+        response=Response(done),
+        followup=SimpleNamespace(send=AsyncMock(return_value=message)),
+        original_response=AsyncMock(return_value=message),
+    )
+
+    await presenter.respond_paginated(
+        interaction,
+        (("Page 1/2", "First"), ("Page 2/2", "Second")),
+        ephemeral=ephemeral,
+    )
+
+    if done:
+        interaction.followup.send.assert_awaited_once()
+        sent = interaction.followup.send.call_args.kwargs
+        assert sent["wait"] is True
+        interaction.original_response.assert_not_awaited()
+    else:
+        assert len(interaction.response.messages) == 1
+        sent = interaction.response.messages[0]
+        assert "wait" not in sent
+        interaction.original_response.assert_awaited_once_with()
+        interaction.followup.send.assert_not_awaited()
+    assert sent["ephemeral"] is ephemeral
+    assert sent["embed"].title == "Page 1/2"
+    assert isinstance(sent["view"], PaginationView)
+    assert sent["view"].message is message
 
 
 async def test_presenter_runs_repost_handler_only_for_public_successes() -> None:

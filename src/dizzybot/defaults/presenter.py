@@ -192,20 +192,17 @@ class DefaultPresenter(BasePresenter):
         view: discord.ui.View | None = None,
     ) -> Any | None:
         try:
+            options: dict[str, Any] = {
+                "embed": embed,
+                "ephemeral": ephemeral,
+            }
+            if view is not None:
+                options["view"] = view
             if interaction.response.is_done():
-                options: dict[str, Any] = {
-                    "embed": embed,
-                    "ephemeral": ephemeral,
-                }
                 if view is not None:
-                    options["view"] = view
                     options["wait"] = True
                 return await interaction.followup.send(**options)
-            await interaction.response.send_message(
-                embed=embed,
-                ephemeral=ephemeral,
-                view=view,
-            )
+            await interaction.response.send_message(**options)
             if view is not None and hasattr(interaction, "original_response"):
                 return await interaction.original_response()
         except discord.NotFound as send_error:
