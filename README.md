@@ -155,9 +155,10 @@ remain available and Spotify requests return a configuration error. Current Spot
 accounts require the application owner to have Premium and are subject to Spotify's user and quota
 limits.
 
-For public playlists rejected by Spotify's development-mode API, the bundled source reads the
-public web-player metadata and paginates beyond the embed widget's first 100 tracks. It needs no
-Spotify account login or browser cookies, and playback continues through LavaSrc's YouTube and
+For public playlists rejected by Spotify's development-mode API or LavaSrc's generated-playlist
+restriction, the bundled source reads the public web-player metadata and paginates beyond the embed
+widget's first 100 tracks. It needs no Spotify account login or browser cookies, and playback
+continues through LavaSrc's YouTube and
 SoundCloud mirrors. This fallback uses an undocumented Spotify endpoint and may need updating when
 Spotify changes its web player. Private playlists are unavailable.
 

@@ -41,7 +41,7 @@ public final class SpotifySource extends SpotifySourceManager
       @Value("${plugins.lavasrc.spotify.clientId:}") String clientId,
       @Value("${plugins.lavasrc.spotify.clientSecret:}") String clientSecret,
       @Value("${plugins.lavasrc.spotify.countryCode:GB}") String country) {
-    this(providers(environment), clientId, clientSecret, country, new AtomicReference<>());
+    this(providers(environment), clientId, clientSecret, country, new AtomicReference<>(), null);
     setPlaylistPageLimit(
         environment.getProperty("plugins.lavasrc.spotify.playlistLoadLimit", Integer.class, 5));
     setAlbumPageLimit(
@@ -54,7 +54,16 @@ public final class SpotifySource extends SpotifySourceManager
   }
 
   SpotifySource(String[] providers, String clientId, String clientSecret, String country) {
-    this(providers, clientId, clientSecret, country, new AtomicReference<>());
+    this(providers, clientId, clientSecret, country, new AtomicReference<>(), null);
+  }
+
+  SpotifySource(
+      String[] providers,
+      String clientId,
+      String clientSecret,
+      String country,
+      PublicPlaylistLoader.Transport transport) {
+    this(providers, clientId, clientSecret, country, new AtomicReference<>(), transport);
   }
 
   private SpotifySource(
@@ -62,39 +71,43 @@ public final class SpotifySource extends SpotifySourceManager
       String clientId,
       String clientSecret,
       String country,
-      AtomicReference<AudioPlayerManager> manager) {
+      AtomicReference<AudioPlayerManager> manager,
+      PublicPlaylistLoader.Transport transport) {
     super(providers, clientId, clientSecret, country, unused -> manager.get());
     this.manager = manager;
     this.enabled = !clientId.isBlank() && !clientSecret.isBlank();
     this.playlists =
         new PublicPlaylistLoader(
-            new PublicPlaylistLoader.Transport() {
-              @Override
-              public String embed(String id) throws IOException {
-                try (var http = publicHttp.getInterface();
-                    var response =
-                        http.execute(
-                            new HttpGet("https://open.spotify.com/embed/playlist/" + id))) {
-                  checkStatus(response.getStatusLine().getStatusCode());
-                  return EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
-                }
-              }
+            transport != null
+                ? transport
+                : new PublicPlaylistLoader.Transport() {
+                  @Override
+                  public String embed(String id) throws IOException {
+                    try (var http = publicHttp.getInterface();
+                        var response =
+                            http.execute(
+                                new HttpGet("https://open.spotify.com/embed/playlist/" + id))) {
+                      checkStatus(response.getStatusLine().getStatusCode());
+                      return EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+                    }
+                  }
 
-              @Override
-              public JsonBrowser page(String token, String payload) throws IOException {
-                var request = new HttpPost("https://api-partner.spotify.com/pathfinder/v2/query");
-                request.setHeader("Authorization", "Bearer " + token);
-                request.setHeader("Content-Type", "application/json");
-                request.setHeader("app-platform", "WebPlayer");
-                request.setEntity(new StringEntity(payload, StandardCharsets.UTF_8));
-                try (var http = publicHttp.getInterface();
-                    var response = http.execute(request)) {
-                  checkStatus(response.getStatusLine().getStatusCode());
-                  return JsonBrowser.parse(
-                      EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8));
-                }
-              }
-            });
+                  @Override
+                  public JsonBrowser page(String token, String payload) throws IOException {
+                    var request =
+                        new HttpPost("https://api-partner.spotify.com/pathfinder/v2/query");
+                    request.setHeader("Authorization", "Bearer " + token);
+                    request.setHeader("Content-Type", "application/json");
+                    request.setHeader("app-platform", "WebPlayer");
+                    request.setEntity(new StringEntity(payload, StandardCharsets.UTF_8));
+                    try (var http = publicHttp.getInterface();
+                        var response = http.execute(request)) {
+                      checkStatus(response.getStatusLine().getStatusCode());
+                      return JsonBrowser.parse(
+                          EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8));
+                    }
+                  }
+                });
   }
 
   private static void checkStatus(int status) throws IOException {
@@ -141,7 +154,7 @@ public final class SpotifySource extends SpotifySourceManager
       return super.getPlaylist(id, preview);
     } catch (IOException | RuntimeException error) {
       if (preview || !isAccessDenied(error)) throw error;
-      log.info("Spotify API denied playlist {}; loading public web-player metadata", id);
+      log.info("Spotify API cannot load playlist {}; loading public web-player metadata", id);
       try {
         return loadPublicPlaylist(id);
       } catch (IOException | RuntimeException fallbackError) {
@@ -158,7 +171,10 @@ public final class SpotifySource extends SpotifySourceManager
   static boolean isAccessDenied(Throwable error) {
     for (Throwable cause = error; cause != null; cause = cause.getCause()) {
       String message = cause.getMessage();
-      if (message != null && message.matches("Response code from channel info is (401|403)")) {
+      if (message != null
+          && (message.matches("Response code from channel info is (401|403)")
+              || message.equals(
+                  "Spotify generated playlists are no longer accessible via anonymous tokens."))) {
         return true;
       }
     }

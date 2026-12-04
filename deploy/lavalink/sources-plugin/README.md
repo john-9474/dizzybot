@@ -7,8 +7,9 @@ registrations as shown in `../application.yml` so each source name is registered
 ## Public Spotify playlists
 
 The Spotify source retains LavaSrc 4.8.3's metadata loading, mirroring, and encoded-track format.
-When the official playlist API denies access (401/403), it reads the public embed's anonymous session
-and requests successive 100-item pages from the web player's GraphQL endpoint. It checks playlist
+When the official playlist API denies access (401/403), or LavaSrc rejects a Spotify-generated
+playlist for anonymous tokens, it reads the public embed's anonymous session and requests successive
+100-item pages from the web player's GraphQL endpoint. It checks playlist
 identity and item counts, preserves order and duplicate tracks, and rejects failed or incomplete
 pages. The configured `playlistLoadLimit` still bounds the number of pages (five by default).
 Episodes, local files, and unavailable metadata are skipped. No preview audio is used.
@@ -22,9 +23,10 @@ when updating Spotify support:
 mvn -B -ntp -f deploy/lavalink/sources-plugin/pom.xml -Ddizzybot.spotifyLive=true test
 ```
 
-That check imports the public `classic bangers x` playlist, currently 198 tracks, without account
-credentials. It requires more than 100 tracks but does not pin the exact count because the playlist
-owner may edit it. Required CI tests use synthetic, deterministic responses.
+That check imports the public `classic bangers x` playlist and the Spotify-generated playlist
+`37i9dQZF1DX7F6T2n2fegs` without account credentials. It requires more than 100 tracks from the first
+playlist but does not pin exact counts because the playlists may change. Required CI tests use
+synthetic, deterministic responses, including LavaSrc's generated-playlist rejection.
 
 With the image's `yt-dlp` and Deno binaries available, add `-Ddizzybot.spotifyPlaybackLive=true`
 to check that an imported track survives encoding/cloning and produces audio through the YouTube

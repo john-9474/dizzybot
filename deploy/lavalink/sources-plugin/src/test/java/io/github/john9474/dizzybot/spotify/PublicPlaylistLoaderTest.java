@@ -152,6 +152,11 @@ class PublicPlaylistLoaderTest {
     assertTrue(
         SpotifySource.isAccessDenied(
             new RuntimeException(
+                new IllegalStateException(
+                    "Spotify generated playlists are no longer accessible via anonymous tokens."))));
+    assertTrue(
+        SpotifySource.isAccessDenied(
+            new RuntimeException(
                 new IllegalStateException("Response code from channel info is 401"))));
     assertTrue(
         SpotifySource.isAccessDenied(
@@ -160,5 +165,6 @@ class PublicPlaylistLoaderTest {
         SpotifySource.isAccessDenied(
             new IllegalStateException("Response code from channel info is 429")));
     assertFalse(SpotifySource.isAccessDenied(new IOException("Connection timed out")));
+    assertFalse(SpotifySource.isAccessDenied(new IOException("Unexpected Spotify error")));
   }
 }
