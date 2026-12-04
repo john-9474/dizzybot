@@ -49,9 +49,12 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         queue_limit: int,
         radio_metadata: BaseRadioMetadataProvider | None = None,
         radio_metadata_poll_interval_seconds: float = 30.0,
+        playback_refresh_interval_seconds: float = 15.0,
     ) -> None:
         if radio_metadata_poll_interval_seconds <= 0:
             raise ValueError("radio_metadata_poll_interval_seconds must be positive")
+        if playback_refresh_interval_seconds <= 0:
+            raise ValueError("playback_refresh_interval_seconds must be positive")
         self.guild_id = guild_id
         self._backend = backend
         self._queue = queue
@@ -70,6 +73,8 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         self._radio_retry_attempts = 0
         self._radio_metadata: RadioMetadata | None = None
         self._radio_metadata_task: asyncio.Task[None] | None = None
+        self._playback_refresh_interval_seconds = playback_refresh_interval_seconds
+        self._playback_refresh_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
 
     async def connect(self, channel: Any, announce_channel_id: int) -> None:
@@ -115,6 +120,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         while self._queue.current is None:
             track = self._queue.take_next()
             if track is None:
+                self._cancel_playback_refresh_locked()
                 self._radio_retry_key = None
                 self._radio_retry_attempts = 0
                 self._refresh_idle_timer_locked()
@@ -157,11 +163,41 @@ class DefaultGuildPlayer(BaseGuildPlayer):
     async def _update_controls_locked(self) -> None:
         if self._announce_channel_id is None:
             return
+        track = self._queue.current
+        if track is None or track.is_stream:
+            self._cancel_playback_refresh_locked()
+        elif self._playback_refresh_task is None or self._playback_refresh_task.done():
+            self._playback_refresh_task = asyncio.create_task(
+                self._refresh_playback_position(),
+                name=f"dizzybot-playback-refresh-{self.guild_id}",
+            )
         await self._controls.update(
             self.guild_id,
             self._announce_channel_id,
             self._snapshot_locked(),
         )
+
+    def _cancel_playback_refresh_locked(self) -> None:
+        if self._playback_refresh_task is not None:
+            self._playback_refresh_task.cancel()
+        self._playback_refresh_task = None
+
+    async def _refresh_playback_position(self) -> None:
+        while True:
+            await asyncio.sleep(self._playback_refresh_interval_seconds)
+            try:
+                async with self._lock:
+                    track = self._queue.current
+                    if track is None or track.is_stream:
+                        return
+                    if (
+                        self._backend.is_ready()
+                        and self._backend.is_connected(self.guild_id)
+                        and not self._backend.is_paused(self.guild_id)
+                    ):
+                        await self._update_controls_locked()
+            except Exception:
+                LOGGER.exception("Could not refresh playback position for guild %d", self.guild_id)
 
     def _ignore_current_end_locked(self) -> None:
         current = self._queue.current
@@ -221,6 +257,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         async with self._lock:
             self._cancel_idle_timer_locked()
             self._cancel_radio_metadata_locked()
+            self._cancel_playback_refresh_locked()
             self._ignore_current_end_locked()
             self._queue.reset()
             if self._backend.is_connected(self.guild_id):
@@ -290,6 +327,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         async with self._lock:
             self._require_current()
             self._cancel_radio_metadata_locked()
+            self._cancel_playback_refresh_locked()
             self._ignore_current_end_locked()
             self._queue.stop()
             await self._backend.stop(self.guild_id)
@@ -509,6 +547,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
                 )
                 self._ignore_current_end_locked()
                 self._cancel_radio_metadata_locked()
+                self._cancel_playback_refresh_locked()
                 self._queue.reset()
                 await self._backend.disconnect(self.guild_id)
                 self._idle_task = None

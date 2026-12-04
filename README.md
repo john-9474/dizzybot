@@ -256,6 +256,9 @@ playback time, requester, source, volume, repeat mode, current queue position, a
 and playlist position when applicable. The buttons use the same voice-channel and DJ/administrator
 rules as slash commands. Previous returns to the last successfully played or manually skipped track;
 failed tracks are excluded from history. Panels are disabled when playback stops or the bot leaves.
+During song playback, the active panel refreshes its playback time every 15 seconds using the audio
+service's current position. Periodic timer edits pause while playback is paused. Radio streams
+continue to show **Live stream**, with separate updates for on-air metadata.
 By default, a public command response deletes and reposts the active panel so it remains the latest
 bot message in its channel. Set `bot.repost_player_controls: false` (or the corresponding advanced
 Unraid option) to keep editing the original panel in place instead.
