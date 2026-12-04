@@ -132,6 +132,8 @@ SoundCloud source with AAC in fragmented MP4 HLS streams. It retains SoundCloud 
 metadata, preview filtering, and legacy MP3/Opus support. Audio is streamed into LavaPlayer's existing
 decoder, with segment-aware seeking and periodic renewal of signed media URLs. Both packaged audio
 images include the plugin; no extra account, container, or operator setting is needed.
+When a public SoundCloud track link has no supported audio format, the plugin searches YouTube, then
+Bandcamp. It queues a match only when the title, artist, and duration agree with the original.
 
 For `/play` searches, `source` can be `auto`, `youtube`, `soundcloud`, `spotify`, `apple_music`,
 `tidal`, or `bandcamp`. You can also choose any configured source as a server's default with

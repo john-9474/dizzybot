@@ -20,7 +20,23 @@ final class AacFormatHandler extends DefaultSoundCloudFormatHandler {
     return formats.stream()
         .filter(AacFormatHandler::isAac)
         .findFirst()
-        .orElseGet(() -> super.chooseBestFormat(formats));
+        .orElseGet(() -> chooseLegacyFormat(formats));
+  }
+
+  private SoundCloudTrackFormat chooseLegacyFormat(List<SoundCloudTrackFormat> formats) {
+    try {
+      return super.chooseBestFormat(formats);
+    } catch (RuntimeException error) {
+      // LavaPlayer 2.2.6 reports unsupported formats with an untyped exception.
+      if (!"Did not detect any supported formats".equals(error.getMessage())) throw error;
+      throw new UnsupportedFormat(error);
+    }
+  }
+
+  static final class UnsupportedFormat extends RuntimeException {
+    UnsupportedFormat(RuntimeException cause) {
+      super(cause.getMessage(), cause);
+    }
   }
 
   @Override

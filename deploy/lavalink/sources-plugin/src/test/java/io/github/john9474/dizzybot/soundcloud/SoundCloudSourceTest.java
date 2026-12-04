@@ -2,8 +2,15 @@ package io.github.john9474.dizzybot.soundcloud;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.topi314.lavasrc.ytdlp.YtdlpAudioSourceManager;
+import com.github.topi314.lavasrc.ytdlp.YtdlpAudioTrack;
+import com.sedmelluq.discord.lavaplayer.player.AudioPlayerManager;
 import com.sedmelluq.discord.lavaplayer.player.DefaultAudioPlayerManager;
+import com.sedmelluq.discord.lavaplayer.source.bandcamp.BandcampAudioSourceManager;
+import com.sedmelluq.discord.lavaplayer.source.bandcamp.BandcampAudioTrack;
 import com.sedmelluq.discord.lavaplayer.source.soundcloud.*;
+import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
+import com.sedmelluq.discord.lavaplayer.tools.JsonBrowser;
 import com.sedmelluq.discord.lavaplayer.tools.io.MessageInput;
 import com.sedmelluq.discord.lavaplayer.tools.io.MessageOutput;
 import com.sedmelluq.discord.lavaplayer.track.*;
@@ -11,12 +18,125 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.http.client.methods.HttpGet;
 import org.junit.jupiter.api.Test;
 
 class SoundCloudSourceTest {
+  private static final String TRACK_URL = "https://soundcloud.com/artist/song";
+
+  @Test
+  void publicTrackWithUnsupportedFormatsFindsMatchingAudioOnAnotherSource() {
+    var manager = new DefaultAudioPlayerManager();
+    var source = sourceWithTrack("public", "ctr-encrypted-hls");
+    var queries = new ArrayList<String>();
+    manager.registerSourceManager(source);
+    manager.registerSourceManager(
+        new YtdlpAudioSourceManager() {
+          @Override
+          public AudioItem loadItem(AudioPlayerManager ignored, AudioReference reference) {
+            if (!reference.identifier.startsWith("ytsearch:")) return null;
+            queries.add(reference.identifier);
+            var wrongVersion =
+                new YtdlpAudioTrack(
+                    new AudioTrackInfo(
+                        "Artist ft. Guest - Song (Cover)", "Artist", 120_000, "1", false, null),
+                    this);
+            var tooShort =
+                new YtdlpAudioTrack(
+                    new AudioTrackInfo(
+                        "Artist ft. Guest - Song", "Artist", 20_000, "2", false, null),
+                    this);
+            var sameSource =
+                new SoundCloudAudioTrack(
+                    new AudioTrackInfo(
+                        "Song feat. Guest", "Artist", 120_000, "3", false, TRACK_URL),
+                    source);
+            return new BasicAudioPlaylist(
+                "Search", List.of(wrongVersion, tooShort, sameSource), null, true);
+          }
+        });
+    manager.registerSourceManager(
+        new BandcampAudioSourceManager() {
+          @Override
+          public AudioItem loadItem(AudioPlayerManager ignored, AudioReference reference) {
+            if (!reference.identifier.startsWith("bcsearch:")) return null;
+            queries.add(reference.identifier);
+            return new BandcampAudioTrack(
+                new AudioTrackInfo("Song feat. Guest", "Artist", 121_000, "matched", false, null),
+                this);
+          }
+        });
+    try {
+      var match =
+          assertInstanceOf(
+              AudioTrack.class,
+              manager.loadItemSync(new AudioReference(TRACK_URL + "?utm_source=copy-link", null)));
+      assertEquals("matched", match.getIdentifier());
+      assertEquals("bandcamp", match.getSourceManager().getSourceName());
+      assertEquals(
+          List.of("ytsearch:Artist Song (feat. Guest)", "bcsearch:Artist Song (feat. Guest)"),
+          queries);
+    } finally {
+      manager.shutdown();
+    }
+  }
+
+  @Test
+  void nativeFormatIsPreferredAndPrivateMetadataStaysOnSoundCloud() {
+    var manager = new DefaultAudioPlayerManager();
+    var nativeSource = sourceWithTrack("public", "hls");
+    var privateSource = sourceWithTrack("private", "cbc-encrypted-hls");
+    try {
+      var reference = new AudioReference(TRACK_URL, null);
+      assertInstanceOf(SoundCloudAacTrack.class, nativeSource.loadItem(manager, reference));
+      assertThrows(
+          AacFormatHandler.UnsupportedFormat.class,
+          () -> privateSource.loadItem(manager, reference));
+      var publicSource = sourceWithTrack("public", "cbc-encrypted-hls");
+      try {
+        var error =
+            assertThrows(FriendlyException.class, () -> publicSource.loadItem(manager, reference));
+        assertTrue(error.getMessage().contains("no matching audio"));
+      } finally {
+        publicSource.shutdown();
+      }
+    } finally {
+      privateSource.shutdown();
+      nativeSource.shutdown();
+      manager.shutdown();
+    }
+  }
+
+  private static SoundCloudSource sourceWithTrack(String sharing, String protocol) {
+    return new SoundCloudSource(
+        true,
+        true,
+        new DefaultSoundCloudDataReader(),
+        (http, url) ->
+            JsonBrowser.parse(
+                """
+                {
+                  "kind": "track",
+                  "id": 42,
+                  "title": "Song (feat. Guest)",
+              "user": {"username": "Artist", "avatar_url": "https://i1.sndcdn.com/avatar.jpg"},
+                  "full_duration": 120000,
+                  "duration": 120000,
+                  "sharing": "%s",
+                  "permalink_url": "%s",
+                  "media": {"transcodings": [{
+                    "url": "https://api-v2.soundcloud.com/example",
+                    "format": {"protocol": "%s", "mime_type": "audio/mp4"}
+                  }]}
+                }
+                """
+                    .formatted(sharing, TRACK_URL, protocol)),
+        new AacFormatHandler());
+  }
+
   static AudioTrackInfo info(String identifier) {
     return new AudioTrackInfo(
         "Song", "Artist", 120_000, identifier, false, "https://soundcloud.com/artist/song");
