@@ -261,6 +261,8 @@ The Shuffle button turns green while enabled. Press it again (or use `/shuffle`)
 original order of the remaining queue without interrupting the current track. Tracks added while
 shuffle is on join the shuffled queue; turning it off places those additions in their request order.
 Tracks already played or removed are not restored. Stopping playback resets shuffle to off.
+Adding a playlist through `/play` or `/playnext` also turns shuffle off and restores the remaining
+queue's original order. Adding individual songs keeps the current shuffle setting.
 Use `/playnext` to put a new song immediately after the current track. It accepts the same searches,
 URLs, and source options as `/play`, and playlists are inserted as a block in their existing order.
 These requests stay ahead of the regular queue while shuffle is enabled. `/move` repositions songs

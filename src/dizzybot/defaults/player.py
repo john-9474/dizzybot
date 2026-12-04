@@ -110,6 +110,8 @@ class DefaultGuildPlayer(BaseGuildPlayer):
                 raise QueueLimitError(
                     f"This would exceed the server queue limit of {self._queue_limit} tracks."
                 )
+            if result.is_playlist and self._queue.shuffle_enabled:
+                self._queue.shuffle()
             self._announce_channel_id = announce_channel_id
             self._queue.enqueue(result.tracks, next_up=next_up)
             await self._play_next_locked()

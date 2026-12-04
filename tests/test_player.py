@@ -10,6 +10,7 @@ from dizzybot.defaults.queue import DefaultQueue
 from dizzybot.domain import (
     GuildSettings,
     PlaybackEndReason,
+    Playlist,
     RadioMetadata,
     RepeatMode,
     ResolveResult,
@@ -138,6 +139,65 @@ async def test_shuffle_toggles_without_interrupting_playback_and_with_one_track(
         await player.shuffle()
         assert (await player.snapshot()).shuffle_enabled is True
         assert len(audio.played) == 1
+    finally:
+        await player.leave()
+
+
+@pytest.mark.parametrize("next_up", [False, True])
+async def test_new_playlist_disables_shuffle_and_restores_queue_order(
+    monkeypatch: pytest.MonkeyPatch,
+    next_up: bool,
+) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    player, audio, _ = make_player()
+    current, first, second = make_track("current"), make_track("first"), make_track("second")
+    additions = (make_track("new-first"), make_track("new-second"))
+    try:
+        await connect(player)
+        await player.enqueue(ResolveResult((current, first, second)), 33)
+        await player.shuffle()
+        assert (await player.snapshot()).upcoming == (second, first)
+        audio.positions[1] = 30_000
+        playlist = Playlist("New playlist", Source.YOUTUBE, additions)
+        await player.enqueue(ResolveResult(additions, playlist=playlist), 33, next_up=next_up)
+        snapshot = await player.snapshot()
+        assert snapshot.shuffle_enabled is False
+        assert snapshot.current == current
+        assert snapshot.position_ms == 30_000
+        assert snapshot.upcoming == (
+            (*additions, first, second) if next_up else (first, second, *additions)
+        )
+        assert len(audio.played) == 1
+    finally:
+        await player.leave()
+
+
+async def test_single_song_preserves_shuffle_setting() -> None:
+    player, _, _ = make_player()
+    try:
+        await connect(player)
+        await player.enqueue(ResolveResult((make_track("current"),)), 33)
+        await player.shuffle()
+        await player.enqueue(ResolveResult((make_track("new-song"),)), 33)
+        assert (await player.snapshot()).shuffle_enabled is True
+    finally:
+        await player.leave()
+
+
+async def test_rejected_playlist_preserves_shuffle_and_queue() -> None:
+    player, _, _ = make_player(queue_limit=3)
+    try:
+        await connect(player)
+        await player.enqueue(ResolveResult((make_track("current"), make_track("waiting"))), 33)
+        await player.shuffle()
+        before = await player.snapshot()
+        additions = (make_track("new-first"), make_track("new-second"))
+        with pytest.raises(QueueLimitError):
+            await player.enqueue(
+                ResolveResult(additions, playlist=Playlist("Too long", Source.YOUTUBE, additions)),
+                33,
+            )
+        assert await player.snapshot() == before
     finally:
         await player.leave()
 
