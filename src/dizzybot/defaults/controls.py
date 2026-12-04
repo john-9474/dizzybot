@@ -17,7 +17,7 @@ from dizzybot.domain import QueueSnapshot
 from dizzybot.errors import DizzyBotError
 
 LOGGER = logging.getLogger(__name__)
-ControlAction = Literal["previous", "play_pause", "skip", "stop"]
+ControlAction = Literal["previous", "play_pause", "skip", "stop", "shuffle"]
 
 
 class PlaybackControlView(discord.ui.View):
@@ -38,6 +38,13 @@ class PlaybackControlView(discord.ui.View):
                 item.emoji = "▶️" if snapshot.paused else "⏸️"
                 item.style = (
                     discord.ButtonStyle.success if snapshot.paused else discord.ButtonStyle.primary
+                )
+            elif item.custom_id == "dizzybot:shuffle":
+                item.label = "Shuffle on" if snapshot.shuffle_enabled else "Shuffle"
+                item.style = (
+                    discord.ButtonStyle.success
+                    if snapshot.shuffle_enabled
+                    else discord.ButtonStyle.secondary
                 )
 
     def disable_all(self) -> None:
@@ -88,6 +95,17 @@ class PlaybackControlView(discord.ui.View):
         self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
     ) -> None:
         await self._controller.handle(self._guild_id, interaction, "stop")
+
+    @discord.ui.button(
+        label="Shuffle",
+        emoji="🔀",
+        style=discord.ButtonStyle.secondary,
+        custom_id="dizzybot:shuffle",
+    )
+    async def shuffle(
+        self, interaction: discord.Interaction[Any], _button: discord.ui.Button[Any]
+    ) -> None:
+        await self._controller.handle(self._guild_id, interaction, "shuffle")
 
     async def on_error(
         self,
@@ -236,6 +254,8 @@ class DefaultPlaybackControls(BasePlaybackControls):
                 await player.skip()
             elif action == "stop":
                 await player.stop()
+            elif action == "shuffle":
+                await player.shuffle()
         except DizzyBotError as error:
             await self._presenter.respond(
                 interaction,

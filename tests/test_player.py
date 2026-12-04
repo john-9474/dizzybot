@@ -114,6 +114,34 @@ async def test_player_controls_and_validation() -> None:
         await player.seek(180_000)
 
 
+async def test_shuffle_toggles_without_interrupting_playback_and_with_one_track(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    player, audio, _ = make_player()
+    try:
+        with pytest.raises(PlayerStateError):
+            await player.shuffle()
+        await connect(player)
+        tracks = tuple(make_track(str(index)) for index in range(4))
+        await player.enqueue(ResolveResult(tracks), 33)
+        audio.positions[1] = 60_000
+        await player.shuffle()
+        shuffled = await player.snapshot()
+        assert shuffled.shuffle_enabled is True
+        assert shuffled.upcoming == tuple(reversed(tracks[1:]))
+        assert shuffled.current == tracks[0]
+        assert shuffled.position_ms == 60_000
+        await player.clear()
+        await player.shuffle()
+        assert (await player.snapshot()).shuffle_enabled is False
+        await player.shuffle()
+        assert (await player.snapshot()).shuffle_enabled is True
+        assert len(audio.played) == 1
+    finally:
+        await player.leave()
+
+
 async def test_player_rejects_unseekable_and_queue_overflow() -> None:
     player, _, _ = make_player(queue_limit=1)
     await connect(player)

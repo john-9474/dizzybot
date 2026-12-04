@@ -23,7 +23,7 @@ implementations.
 - Slash commands only; no message-content intent
 - Independent queues and playback in multiple Discord servers
 - Pause, resume, seek, volume, queue editing, shuffle, and track/queue repeat
-- An automatically updated Now Playing panel with Previous, Play/Pause, Skip, and Stop buttons
+- An automatically updated Now Playing panel with Previous, Play/Pause, Skip, Stop, and Shuffle buttons
 - SQLite-backed per-server settings with automatic migrations
 - Configurable same-channel permissions plus administrator/DJ-role overrides
 - Configurable idle and empty-channel disconnects, with DJ-controlled 24/7 mode
@@ -229,7 +229,7 @@ reloads its media URL and attempts to reconnect up to three times before continu
 | `/pause`, `/resume`, `/skip`, `/stop` | Control current playback |
 | `/queue [page]`, `/nowplaying` | Inspect playback and the upcoming queue |
 | `/remove position`, `/move from_position to_position` | Edit upcoming tracks |
-| `/clear`, `/shuffle` | Clear or shuffle upcoming tracks |
+| `/clear`, `/shuffle` | Clear upcoming tracks, or toggle shuffle on/off |
 | `/repeat mode` | Select `off`, `track`, or `queue` |
 | `/volume percent` | Set session volume from 0–100 |
 | `/seek position` | Seek using seconds, `MM:SS`, or `HH:MM:SS` |
@@ -256,6 +256,10 @@ playback time, requester, source, volume, repeat mode, current queue position, a
 and playlist position when applicable. The buttons use the same voice-channel and DJ/administrator
 rules as slash commands. Previous returns to the last successfully played or manually skipped track;
 failed tracks are excluded from history. Panels are disabled when playback stops or the bot leaves.
+The Shuffle button turns green while enabled. Press it again (or use `/shuffle`) to restore the
+original order of the remaining queue without interrupting the current track. Tracks added while
+shuffle is on join the shuffled queue; turning it off places those additions in their request order.
+Tracks already played or removed are not restored. Stopping playback resets shuffle to off.
 During song playback, the active panel refreshes its playback time every 15 seconds using the audio
 service's current position. Periodic timer edits pause while playback is paused. Radio streams
 continue to show **Live stream**, with separate updates for on-air metadata.

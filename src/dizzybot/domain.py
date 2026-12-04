@@ -129,6 +129,7 @@ class QueueSnapshot:
     queue_total: int = 0
     can_go_previous: bool = False
     radio_metadata: RadioMetadata | None = None
+    shuffle_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)

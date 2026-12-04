@@ -158,6 +158,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
             queue_total=self._queue.total_size,
             can_go_previous=self._queue.can_go_previous,
             radio_metadata=self._radio_metadata,
+            shuffle_enabled=self._queue.shuffle_enabled,
         )
 
     async def _update_controls_locked(self) -> None:
@@ -354,8 +355,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
 
     async def shuffle(self) -> None:
         async with self._lock:
-            if len(self._queue.upcoming()) < 2:
-                raise PlayerStateError("At least two queued tracks are needed to shuffle.")
+            self._require_current()
             self._queue.shuffle()
             await self._update_controls_locked()
 

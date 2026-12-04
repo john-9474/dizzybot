@@ -70,6 +70,104 @@ def test_shuffle_preserves_all_tracks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
     queue.shuffle()
     assert queue.upcoming() == tuple(reversed(tracks))
+    assert queue.shuffle_enabled is True
+    queue.shuffle()
+    assert queue.upcoming() == tracks
+    assert queue.shuffle_enabled is False
+
+
+def test_shuffle_restores_remaining_order_after_playback_removals_and_additions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    queue = DefaultQueue()
+    tracks = tuple(make_track(str(index)) for index in range(6))
+    queue.enqueue(tracks[:4])
+    assert queue.take_next() == tracks[0]
+    queue.shuffle()
+    assert queue.current == tracks[0]
+    assert queue.upcoming() == (tracks[3], tracks[2], tracks[1])
+    queue.complete_current(PlaybackEndReason.FINISHED)
+    assert queue.take_next() == tracks[3]
+    assert queue.remove(1) == tracks[2]
+    queue.enqueue(tracks[4:])
+    assert queue.shuffle_enabled is True
+    assert queue.upcoming() == (tracks[5], tracks[4], tracks[1])
+    queue.shuffle()
+    assert queue.current == tracks[3]
+    assert queue.upcoming() == (tracks[1], tracks[4], tracks[5])
+
+
+def test_shuffle_tracks_duplicate_occurrences_independently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    queue = DefaultQueue()
+    duplicate, middle, last = make_track("duplicate"), make_track("middle"), make_track("last")
+    queue.enqueue((make_track("current"), duplicate, middle, duplicate, last))
+    queue.take_next()
+    queue.shuffle()
+    assert queue.remove(2) == duplicate
+    queue.shuffle()
+    assert queue.upcoming() == (duplicate, middle, last)
+
+
+def test_shuffle_restores_manual_order_and_respects_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    queue = DefaultQueue()
+    first, second, third = make_track("first"), make_track("second"), make_track("third")
+    queue.enqueue((first, second, third))
+    queue.move(3, 1)
+    queue.shuffle()
+    queue.move(1, 3)
+    queue.shuffle()
+    assert queue.upcoming() == (third, first, second)
+    queue.shuffle()
+    assert queue.clear_upcoming() == 3
+    queue.enqueue((first, second))
+    queue.shuffle()
+    assert queue.upcoming() == (first, second)
+
+
+@pytest.mark.parametrize("mode", [RepeatMode.TRACK, RepeatMode.QUEUE])
+def test_shuffle_repeat_and_previous_preserve_each_occurrence(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: RepeatMode,
+) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    queue = DefaultQueue()
+    first, second, third = make_track("first"), make_track("second"), make_track("third")
+    queue.enqueue((first, second, third))
+    queue.take_next()
+    queue.set_repeat_mode(mode)
+    queue.shuffle()
+    queue.complete_current(PlaybackEndReason.FINISHED)
+    if mode is RepeatMode.TRACK:
+        assert queue.take_next() == first
+        queue.shuffle()
+        assert queue.upcoming() == (second, third)
+    else:
+        assert queue.take_next() == third
+        assert queue.take_previous() == first
+        queue.shuffle()
+        assert queue.upcoming() == (third, second)
+
+
+@pytest.mark.parametrize("ending", ["stop", "reset", "exhausted"])
+def test_shuffle_clears_when_session_ends(ending: str) -> None:
+    queue = DefaultQueue()
+    queue.enqueue((make_track(),))
+    queue.take_next()
+    queue.shuffle()
+    if ending == "stop":
+        queue.stop()
+    elif ending == "reset":
+        queue.reset()
+    else:
+        queue.complete_current(PlaybackEndReason.FINISHED)
+        assert queue.take_next() is None
+    assert queue.shuffle_enabled is False
+    assert queue.upcoming() == ()
 
 
 def test_previous_and_queue_progress() -> None:

@@ -111,8 +111,19 @@ async def test_playback_panel_buttons_control_player_and_disable_on_stop() -> No
         "Pause",
         "Skip",
         "Stop",
+        "Shuffle",
     ]
     assert button(view, "dizzybot:previous").disabled is True
+    assert {item._rendered_row for item in view.children} == {0}
+
+    await button(view, "dizzybot:shuffle").callback(interaction())
+    assert (await player.snapshot()).shuffle_enabled is True
+    assert button(view, "dizzybot:shuffle").label == "Shuffle on"
+    assert button(view, "dizzybot:shuffle").style is discord.ButtonStyle.success
+    await button(view, "dizzybot:shuffle").callback(interaction())
+    assert (await player.snapshot()).shuffle_enabled is False
+    assert button(view, "dizzybot:shuffle").label == "Shuffle"
+    assert button(view, "dizzybot:shuffle").style is discord.ButtonStyle.secondary
 
     await button(view, "dizzybot:play-pause").callback(interaction())
     assert audio.paused[1] is True
@@ -161,6 +172,8 @@ async def test_playback_panel_rejects_wrong_voice_channel_and_replaces_channel()
     await controls.handle(1, interaction(channel_id=99), "skip")
     assert presenter.responses[-1][2:] == (True, True)
     assert (await player.snapshot()).current is not None
+    await controls.handle(1, interaction(channel_id=99), "shuffle")
+    assert (await player.snapshot()).shuffle_enabled is False
 
     snapshot = await player.snapshot()
     await controls.update(1, 44, snapshot)

@@ -130,6 +130,9 @@ async def test_music_command_happy_path() -> None:
     audio.loaded = BackendLoadResult((make_track("four"), make_track("five")), "More")
     await callback(cog.play, cog, interaction, "https://youtube.com/playlist?list=y", None)
     await callback(cog.shuffle, cog, interaction)
+    assert presenter.responses[-1][0] == "Shuffle on"
+    await callback(cog.shuffle, cog, interaction)
+    assert presenter.responses[-1][0] == "Shuffle off"
     await callback(cog.clear, cog, interaction)
     await callback(cog.skip, cog, interaction)
     player = manager.get(1)

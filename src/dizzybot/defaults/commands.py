@@ -271,11 +271,18 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
         count = await player.clear()
         await self.presenter.respond(interaction, "Queue cleared", f"Removed **{count}** tracks.")
 
-    @app_commands.command(name="shuffle", description="Shuffle upcoming tracks")
+    @app_commands.command(name="shuffle", description="Toggle shuffle for upcoming tracks")
     async def shuffle(self, interaction: discord.Interaction[Any]) -> None:
         player = await self._controlled_player(interaction)
         await player.shuffle()
-        await self.presenter.respond(interaction, "Shuffled", "The upcoming queue was shuffled.")
+        enabled = (await player.snapshot()).shuffle_enabled
+        await self.presenter.respond(
+            interaction,
+            "Shuffle on" if enabled else "Shuffle off",
+            "The upcoming queue was shuffled."
+            if enabled
+            else "The remaining queue was restored to its original order.",
+        )
 
     @app_commands.command(name="repeat", description="Set the repeat mode")
     @app_commands.choices(

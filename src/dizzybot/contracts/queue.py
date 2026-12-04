@@ -14,6 +14,10 @@ class BaseQueue(ABC):
 
     @property
     @abstractmethod
+    def shuffle_enabled(self) -> bool: ...
+
+    @property
+    @abstractmethod
     def current_position(self) -> int | None: ...
 
     @property
@@ -58,4 +62,6 @@ class BaseQueue(ABC):
     def reset(self) -> None: ...
 
     @abstractmethod
-    def shuffle(self) -> None: ...
+    def shuffle(self) -> None:
+        """Toggle shuffle, restoring the remaining queue's original order when disabled."""
+        ...
