@@ -99,7 +99,9 @@ class DefaultGuildPlayer(BaseGuildPlayer):
             await self._backend.set_volume(self.guild_id, self._volume)
             self._refresh_idle_timer_locked()
 
-    async def enqueue(self, result: ResolveResult, announce_channel_id: int) -> int:
+    async def enqueue(
+        self, result: ResolveResult, announce_channel_id: int, *, next_up: bool = False
+    ) -> int:
         async with self._lock:
             if not self._backend.is_connected(self.guild_id):
                 raise PlayerStateError("The bot is not connected to a voice channel.")
@@ -109,7 +111,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
                     f"This would exceed the server queue limit of {self._queue_limit} tracks."
                 )
             self._announce_channel_id = announce_channel_id
-            self._queue.enqueue(result.tracks)
+            self._queue.enqueue(result.tracks, next_up=next_up)
             await self._play_next_locked()
             return len(result.tracks)
 

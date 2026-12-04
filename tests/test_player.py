@@ -152,6 +152,30 @@ async def test_player_rejects_unseekable_and_queue_overflow() -> None:
         await player.seek(1)
 
 
+async def test_playnext_preserves_current_track_and_enforces_queue_limit() -> None:
+    player, audio, _ = make_player(queue_limit=3)
+    current, waiting, urgent = make_track("current"), make_track("waiting"), make_track("urgent")
+    try:
+        with pytest.raises(PlayerStateError, match="not connected"):
+            await player.enqueue(ResolveResult((urgent,)), 33, next_up=True)
+        await connect(player)
+        await player.enqueue(ResolveResult((current, waiting)), 33)
+        audio.positions[1] = 40_000
+        assert await player.enqueue(ResolveResult((urgent,)), 33, next_up=True) == 1
+        snapshot = await player.snapshot()
+        assert snapshot.current == current
+        assert snapshot.position_ms == 40_000
+        assert snapshot.upcoming == (urgent, waiting)
+        assert len(audio.played) == 1
+        with pytest.raises(QueueLimitError):
+            await player.enqueue(ResolveResult((make_track("overflow"),)), 33, next_up=True)
+        assert (await player.snapshot()).upcoming == (urgent, waiting)
+        await player.handle_track_end(PlaybackEndReason.FINISHED, current.backend_key)
+        assert audio.played[-1][1] == urgent
+    finally:
+        await player.leave()
+
+
 async def test_failed_tracks_notify_and_continue() -> None:
     player, audio, presenter = make_player()
     await connect(player)

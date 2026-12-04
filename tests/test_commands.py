@@ -158,6 +158,78 @@ async def test_join_when_connected_and_command_registration() -> None:
     assert added == [cog]
 
 
+async def test_playnext_joins_when_idle_and_prepends_playlist_in_order() -> None:
+    cog, audio, manager, presenter = make_music_cog()
+    interaction = make_interaction()
+    try:
+        audio.loaded = BackendLoadResult((make_track("current"),))
+        await callback(cog.playnext, cog, interaction, "current", None)
+        assert audio.connected == {1: 22}
+        player = manager.get(1)
+        assert player is not None
+        assert (await player.snapshot()).current.identifier == "current"
+        audio.loaded = BackendLoadResult((make_track("waiting"),))
+        await callback(cog.play, cog, interaction, "waiting", None)
+        urgent = (make_track("urgent-one"), make_track("urgent-two"))
+        audio.loaded = BackendLoadResult(urgent, playlist_name="Play next playlist")
+        await callback(
+            cog.playnext, cog, interaction, "https://youtube.com/playlist?list=next", None
+        )
+        snapshot = await player.snapshot()
+        assert snapshot.current.identifier == "current"
+        assert [track.identifier for track in snapshot.upcoming] == [
+            "urgent-one",
+            "urgent-two",
+            "waiting",
+        ]
+        assert all(track.requested_by == 99 for track in snapshot.upcoming[:2])
+        assert len(audio.played) == 1
+        assert presenter.responses[-1][0] == "Queued next"
+        assert "2" in presenter.responses[-1][1]
+        assert "front of the queue" in presenter.responses[-1][1]
+        assert [
+            (parameter.name, parameter.type, parameter.required, parameter.choices)
+            for parameter in cog.playnext.parameters
+        ] == [
+            (parameter.name, parameter.type, parameter.required, parameter.choices)
+            for parameter in cog.play.parameters
+        ]
+    finally:
+        await manager.close()
+
+
+async def test_playnext_uses_selected_search_source_and_checks_voice_permissions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cog, audio, manager, _ = make_music_cog()
+    interaction = make_interaction()
+    queries: list[str] = []
+    original_load = audio.load_tracks
+
+    async def record_load(identifier: str) -> BackendLoadResult:
+        queries.append(identifier)
+        return await original_load(identifier)
+
+    monkeypatch.setattr(audio, "load_tracks", record_load)
+    try:
+        await callback(cog.play, cog, interaction, "first", None)
+        audio.loaded = BackendLoadResult((make_track("next", source=Source.SOUNDCLOUD),))
+        await callback(
+            cog.playnext, cog, interaction, "next song", SimpleNamespace(value="soundcloud")
+        )
+        player = manager.get(1)
+        assert player is not None
+        assert (await player.snapshot()).upcoming[0].source is Source.SOUNDCLOUD
+        assert queries[-1] == "scsearch:next song"
+        interaction.user.voice.channel = SimpleNamespace(id=123)
+        interaction.user.guild_permissions.manage_guild = False
+        with pytest.raises(PermissionDeniedError):
+            await callback(cog.playnext, cog, interaction, "not allowed", None)
+        assert len((await player.snapshot()).upcoming) == 1
+    finally:
+        await manager.close()
+
+
 async def test_settings_commands_update_and_reset() -> None:
     settings = FakeSettingsRepository()
     audio = FakeAudioBackend()

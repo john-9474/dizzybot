@@ -12,6 +12,7 @@ from dizzybot.errors import InvalidRequestError
 class _QueueEntry:
     # Each occurrence needs its own identity, even if the same Track is queued twice.
     track: Track
+    next_up: bool = False
 
 
 class DefaultQueue(BaseQueue):
@@ -53,16 +54,21 @@ class DefaultQueue(BaseQueue):
     def set_repeat_mode(self, mode: RepeatMode) -> None:
         self._repeat_mode = mode
 
-    def enqueue(self, tracks: tuple[Track, ...]) -> None:
+    def enqueue(self, tracks: tuple[Track, ...], *, next_up: bool = False) -> None:
         if self._current is None and not self._upcoming:
             self._history.clear()
             self._current_position = 0
             self._total_size = 0
-        entries = [_QueueEntry(track) for track in tracks]
-        self._upcoming.extend(entries)
-        if self._unshuffled is not None:
-            self._unshuffled.extend(entries)
-            random.shuffle(self._upcoming)
+        entries = [_QueueEntry(track, next_up=next_up) for track in tracks]
+        if next_up:
+            self._upcoming[0:0] = entries
+            if self._unshuffled is not None:
+                self._unshuffled[0:0] = entries
+        else:
+            self._upcoming.extend(entries)
+            if self._unshuffled is not None:
+                self._unshuffled.extend(entries)
+                self._shuffle_upcoming()
         self._total_size += len(tracks)
 
     def take_next(self) -> Track | None:
@@ -75,6 +81,7 @@ class DefaultQueue(BaseQueue):
             self._unshuffled = None
             return None
         self._current = self._upcoming.pop(0)
+        self._current.next_up = False
         if self._unshuffled is not None:
             self._unshuffled.remove(self._current)
         if self._current_position == 0:
@@ -177,7 +184,13 @@ class DefaultQueue(BaseQueue):
     def shuffle(self) -> None:
         if self._unshuffled is None:
             self._unshuffled = self._upcoming.copy()
-            random.shuffle(self._upcoming)
+            self._shuffle_upcoming()
         else:
             self._upcoming = self._unshuffled
             self._unshuffled = None
+
+    def _shuffle_upcoming(self) -> None:
+        priority = [entry for entry in self._upcoming if entry.next_up]
+        remaining = [entry for entry in self._upcoming if not entry.next_up]
+        random.shuffle(remaining)
+        self._upcoming = priority + remaining

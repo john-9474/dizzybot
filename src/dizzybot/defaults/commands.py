@@ -23,6 +23,15 @@ from dizzybot.domain import RepeatMode, ResolveRequest, Source
 from dizzybot.errors import DizzyBotError, InvalidRequestError, PlayerStateError
 
 LOGGER = logging.getLogger(__name__)
+SEARCH_SOURCE_CHOICES = [
+    app_commands.Choice(name="Automatic", value="auto"),
+    app_commands.Choice(name="YouTube", value="youtube"),
+    app_commands.Choice(name="SoundCloud", value="soundcloud"),
+    app_commands.Choice(name="Spotify", value="spotify"),
+    app_commands.Choice(name="Apple Music", value="apple_music"),
+    app_commands.Choice(name="TIDAL", value="tidal"),
+    app_commands.Choice(name="Bandcamp", value="bandcamp"),
+]
 
 
 def parse_seek_position(value: str) -> int:
@@ -121,22 +130,35 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
     @app_commands.describe(
         query="Search text or a supported URL", source="Source used for text searches"
     )
-    @app_commands.choices(
-        source=[
-            app_commands.Choice(name="Automatic", value="auto"),
-            app_commands.Choice(name="YouTube", value="youtube"),
-            app_commands.Choice(name="SoundCloud", value="soundcloud"),
-            app_commands.Choice(name="Spotify", value="spotify"),
-            app_commands.Choice(name="Apple Music", value="apple_music"),
-            app_commands.Choice(name="TIDAL", value="tidal"),
-            app_commands.Choice(name="Bandcamp", value="bandcamp"),
-        ]
-    )
+    @app_commands.choices(source=SEARCH_SOURCE_CHOICES)
     async def play(
         self,
         interaction: discord.Interaction[Any],
         query: str,
         source: app_commands.Choice[str] | None = None,
+    ) -> None:
+        await self._queue_request(interaction, query, source, next_up=False)
+
+    @app_commands.command(name="playnext", description="Add a song or playlist to play next")
+    @app_commands.describe(
+        query="Search text or a supported URL", source="Source used for text searches"
+    )
+    @app_commands.choices(source=SEARCH_SOURCE_CHOICES)
+    async def playnext(
+        self,
+        interaction: discord.Interaction[Any],
+        query: str,
+        source: app_commands.Choice[str] | None = None,
+    ) -> None:
+        await self._queue_request(interaction, query, source, next_up=True)
+
+    async def _queue_request(
+        self,
+        interaction: discord.Interaction[Any],
+        query: str,
+        source: app_commands.Choice[str] | None,
+        *,
+        next_up: bool,
     ) -> None:
         await interaction.response.defer(thinking=True)
         guild_id = self._guild_id(interaction)
@@ -159,15 +181,17 @@ class DefaultMusicCommands(ErrorHandlingCog, commands.Cog, BaseMusicCommands):
                 default_source=settings.default_search_source,
             )
         )
-        added = await player.enqueue(result, self._channel_id(interaction))
+        added = await player.enqueue(result, self._channel_id(interaction), next_up=next_up)
         if result.is_playlist:
             playlist_name = result.playlist.name if result.playlist else "playlist"
             detail = f"Added **{added}** tracks from **{playlist_name}**."
         else:
             detail = f"Added {self.presenter.track_description(result.tracks[0])}."
+        if next_up:
+            detail += " Placed at the front of the queue."
         if result.skipped_count:
             detail += f" Skipped **{result.skipped_count}** unavailable, live, or excess tracks."
-        await self.presenter.respond(interaction, "Queued", detail)
+        await self.presenter.respond(interaction, "Queued next" if next_up else "Queued", detail)
 
     @app_commands.command(name="join", description="Join your voice channel")
     async def join(self, interaction: discord.Interaction[Any]) -> None:

@@ -170,6 +170,51 @@ def test_shuffle_clears_when_session_ends(ending: str) -> None:
     assert queue.upcoming() == ()
 
 
+@pytest.mark.parametrize("shuffled", [False, True])
+def test_playnext_prepends_in_order_and_survives_shuffle_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    shuffled: bool,
+) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    queue = DefaultQueue()
+    current, first, second = make_track("current"), make_track("first"), make_track("second")
+    urgent, urgent_two, later = make_track("urgent"), make_track("urgent-two"), make_track("later")
+    queue.enqueue((current, first, second))
+    queue.take_next()
+    if shuffled:
+        queue.shuffle()
+    queue.enqueue((urgent, urgent_two), next_up=True)
+    queue.enqueue((later,))
+    assert queue.current == current
+    assert queue.upcoming()[:2] == (urgent, urgent_two)
+    queue.shuffle()
+    assert queue.upcoming()[:2] == (urgent, urgent_two)
+    if not shuffled:
+        queue.shuffle()
+    assert queue.upcoming() == (urgent, urgent_two, first, second, later)
+
+
+def test_playnext_latest_request_is_first_and_priority_expires_after_playing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("random.shuffle", lambda values: values.reverse())
+    queue = DefaultQueue()
+    current, first, second = make_track("current"), make_track("first"), make_track("second")
+    urgent, newest = make_track("urgent"), make_track("newest")
+    queue.enqueue((current, first, second))
+    queue.take_next()
+    queue.enqueue((urgent,), next_up=True)
+    queue.enqueue((newest,), next_up=True)
+    assert queue.upcoming() == (newest, urgent, first, second)
+    queue.set_repeat_mode(RepeatMode.QUEUE)
+    queue.complete_current(PlaybackEndReason.FINISHED)
+    assert queue.take_next() == newest
+    queue.complete_current(PlaybackEndReason.FINISHED)
+    assert queue.take_next() == urgent
+    queue.shuffle()
+    assert queue.upcoming() == (newest, current, second, first)
+
+
 def test_previous_and_queue_progress() -> None:
     queue = DefaultQueue()
     first, second, third = make_track("first"), make_track("second"), make_track("third")

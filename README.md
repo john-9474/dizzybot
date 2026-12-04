@@ -225,6 +225,7 @@ reloads its media URL and attempts to reconnect up to three times before continu
 | Command | Behavior |
 | --- | --- |
 | `/play query [source]` | Search or queue a supported track/playlist URL; joins automatically |
+| `/playnext query [source]` | Add a song or playlist to the front of the queue; starts playback if idle |
 | `/join`, `/leave` | Join, or stop/clear/disconnect |
 | `/pause`, `/resume`, `/skip`, `/stop` | Control current playback |
 | `/queue [page]`, `/nowplaying` | Inspect playback and the upcoming queue |
@@ -260,6 +261,10 @@ The Shuffle button turns green while enabled. Press it again (or use `/shuffle`)
 original order of the remaining queue without interrupting the current track. Tracks added while
 shuffle is on join the shuffled queue; turning it off places those additions in their request order.
 Tracks already played or removed are not restored. Stopping playback resets shuffle to off.
+Use `/playnext` to put a new song immediately after the current track. It accepts the same searches,
+URLs, and source options as `/play`, and playlists are inserted as a block in their existing order.
+These requests stay ahead of the regular queue while shuffle is enabled. `/move` repositions songs
+already in the queue. Both commands leave the current track playing.
 During song playback, the active panel refreshes its playback time every 15 seconds using the audio
 service's current position. Periodic timer edits pause while playback is paused. Radio streams
 continue to show **Live stream**, with separate updates for on-air metadata.
