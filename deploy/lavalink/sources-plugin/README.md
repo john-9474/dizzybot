@@ -6,6 +6,12 @@ registrations as shown in `../application.yml` so each source name is registered
 
 ## Public Spotify playlists
 
+The source also accepts Spotify's renamed Web API playlist fields (`items` in playlist
+metadata and `item` in each playlist entry). It supplies the legacy aliases expected by
+LavaSrc so successful API responses still import tracks and report the correct total.
+Legacy responses, pagination, unavailable entries, episode/local-file filtering, and mirroring
+continue through LavaSrc's existing loader.
+
 The Spotify source retains LavaSrc 4.8.3's metadata loading, mirroring, and encoded-track format.
 When the official playlist API denies access (401/403), or LavaSrc rejects a Spotify-generated
 playlist for anonymous tokens, it reads the public embed's anonymous session and requests successive
@@ -27,6 +33,9 @@ That check imports the public `classic bangers x` playlist and the Spotify-gener
 `37i9dQZF1DX7F6T2n2fegs` without account credentials. It requires more than 100 tracks from the first
 playlist but does not pin exact counts because the playlists may change. Required CI tests use
 synthetic, deterministic responses, including LavaSrc's generated-playlist rejection.
+When `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` are set in the test process environment,
+the live check also imports `2BLGhucVxbonIE8RbUZrYJ` through the Web API to check renamed
+playlist fields and pagination. This additional test skips when credentials are absent.
 
 With the image's `yt-dlp` and Deno binaries available, add `-Ddizzybot.spotifyPlaybackLive=true`
 to check that an imported track survives encoding/cloning and produces audio through the YouTube

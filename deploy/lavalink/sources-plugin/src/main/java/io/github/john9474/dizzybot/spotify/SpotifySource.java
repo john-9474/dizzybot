@@ -143,6 +143,27 @@ public final class SpotifySource extends SpotifySourceManager
   }
 
   @Override
+  public JsonBrowser getJson(String uri) throws IOException {
+    return normalizePlaylistResponse(uri, super.getJson(uri));
+  }
+
+  static JsonBrowser normalizePlaylistResponse(String uri, JsonBrowser json) {
+    if (json == null || !uri.startsWith(API_BASE + "playlists/")) return json;
+
+    // Spotify now calls playlist metadata `items` and each entry's audio object `item`.
+    // Supply the aliases expected by pinned LavaSrc, retaining its track parsing and pagination.
+    if (json.get("tracks").isNull() && json.get("items").isMap()) {
+      json.put("tracks", json.get("items"));
+    }
+    for (var entry : json.get("items").values()) {
+      if (entry.isMap() && !entry.keys().contains("track") && !entry.get("item").isNull()) {
+        entry.put("track", entry.get("item"));
+      }
+    }
+    return json;
+  }
+
+  @Override
   public void setPlaylistPageLimit(int pages) {
     super.setPlaylistPageLimit(pages);
     maxPlaylistTracks = Math.max(1, Math.min(pages, 100)) * 100;
