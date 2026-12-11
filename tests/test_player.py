@@ -248,6 +248,30 @@ async def test_failed_tracks_notify_and_continue() -> None:
     assert presenter.notifications[-1][1] == "Playback error"
 
 
+@pytest.mark.parametrize("repeat", list(RepeatMode))
+async def test_more_than_three_spotify_failures_keep_advancing(repeat: RepeatMode) -> None:
+    player, audio, presenter = make_player()
+    await connect(player)
+    tracks = tuple(make_track(str(index), source=Source.SPOTIFY) for index in range(6))
+    try:
+        await player.enqueue(ResolveResult(tracks), 33)
+        await player.set_repeat(repeat)
+        await player.shuffle()
+        for _ in range(5):
+            current = (await player.snapshot()).current
+            assert current is not None
+            await player.handle_track_end(PlaybackEndReason.LOAD_FAILED, current.backend_key)
+        snapshot = await player.snapshot()
+        assert snapshot.current is not None
+        assert snapshot.upcoming == ()
+        assert len(audio.played) == 6
+        assert len(presenter.notifications) == 5
+        assert player._idle_task is None
+        assert player.is_connected()
+    finally:
+        await player.leave()
+
+
 async def test_failed_radio_reconnects_before_advancing_queue() -> None:
     player, audio, presenter = make_player()
     await connect(player)

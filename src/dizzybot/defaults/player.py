@@ -124,6 +124,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         while self._queue.current is None:
             track = self._queue.take_next()
             if track is None:
+                LOGGER.info("Playback queue exhausted in guild %d", self.guild_id)
                 self._cancel_playback_refresh_locked()
                 self._radio_retry_key = None
                 self._radio_retry_attempts = 0
@@ -132,6 +133,13 @@ class DefaultGuildPlayer(BaseGuildPlayer):
                 return
             self._radio_retry_key = self._track_retry_key(track)
             self._radio_retry_attempts = 0
+            LOGGER.info(
+                "Starting track %r in guild %d: source=%s remaining=%d",
+                track.title,
+                self.guild_id,
+                track.source.value,
+                len(self._queue.upcoming()),
+            )
             try:
                 await self._backend.play(self.guild_id, track, self._volume)
             except Exception:

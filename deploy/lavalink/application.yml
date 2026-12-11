@@ -59,7 +59,7 @@ plugins:
       vkmusic: false
       tidal: ${LAVASRC_TIDAL_CONFIGURED:false}
       qobuz: false
-      ytdlp: true
+      ytdlp: false # Bundled source fixes media Range headers and audio availability waits.
       jiosaavn: false
     lyrics-sources:
       spotify: false
@@ -91,6 +91,14 @@ plugins:
       searchLimit: 10
       mixPlaylistLoadLimit: 25
       playlistLoadLimit: 100
+      customPlaybackArgs:
+        - "-q"
+        - "--no-warnings"
+        - "-f"
+        # LavaSrc's finite-track reader handles direct WebM/MP4 streams, not HLS manifests.
+        # Some videos expose only a combined MP4; LavaPlayer reads its audio track.
+        - "bestaudio[protocol=https]/best[protocol=https][ext=mp4]"
+        - "-J"
 
 metrics:
   prometheus:

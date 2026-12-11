@@ -1,8 +1,21 @@
 # DizzyBot audio sources
 
-This bundled plugin extends the pinned LavaPlayer/LavaSrc sources for SoundCloud and Spotify.
-Its jar includes no copies of those libraries. Disable the original SoundCloud and LavaSrc Spotify
+This bundled plugin extends the pinned LavaPlayer/LavaSrc sources for SoundCloud, Spotify and YouTube.
+Its jar includes no copies of those libraries. Disable the original SoundCloud, LavaSrc yt-dlp and Spotify
 registrations as shown in `../application.yml` so each source name is registered exactly once.
+
+## YouTube media playback
+
+The bundled yt-dlp source retains LavaSrc's searches, playlists, source name and encoded-track
+format. Finite tracks use bounded 1 MiB HTTP `Range` headers, including the first request, instead
+of appending `range` to signed media URLs. The reader preserves yt-dlp's playback headers and
+supports chunk transitions, backward/forward seeking and unknown file sizes. This addresses
+[LavaSrc #345](https://github.com/topi314/LavaSrc/issues/345), which also affects Spotify mirrors.
+
+Playback waits for yt-dlp's `available_at` timestamp when present (at most 30 seconds); opening
+some newly issued URLs immediately returns 403. WebM and MP4/M4A use the existing LavaPlayer
+decoders. Live playback continues through LavaSrc. Provider restrictions can still reject videos.
+Both audio images include this source; rebuild the audio or standalone image to apply the change.
 
 ## Public Spotify playlists
 
@@ -40,6 +53,13 @@ playlist fields and pagination. This additional test skips when credentials are 
 With the image's `yt-dlp` and Deno binaries available, add `-Ddizzybot.spotifyPlaybackLive=true`
 to check that an imported track survives encoding/cloning and produces audio through the YouTube
 mirror. Override the executable location with `-Ddizzybot.ytdlpPath=...` when needed.
+
+To check the three YouTube videos from the December 2026 sign-in failure reports, run
+`mvn -B -ntp -f deploy/lavalink/sources-plugin/pom.xml -Ddizzybot.youtubeLive=true test`.
+This optional check uses the deployment's format selector to decode 100 audio frames from each
+video, including the combined MP4 fallback when an audio-only stream is unavailable. It needs the
+pinned yt-dlp executable and Deno on `PATH`; `-Ddizzybot.ytdlpPath=...` overrides the executable.
+Provider restrictions can make these live checks fail even when deterministic tests pass.
 
 ## SoundCloud AAC
 

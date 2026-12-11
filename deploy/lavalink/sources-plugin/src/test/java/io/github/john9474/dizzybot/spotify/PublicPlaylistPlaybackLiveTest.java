@@ -2,7 +2,6 @@ package io.github.john9474.dizzybot.spotify;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.github.topi314.lavasrc.ytdlp.YtdlpAudioSourceManager;
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayer;
 import com.sedmelluq.discord.lavaplayer.player.DefaultAudioPlayerManager;
 import com.sedmelluq.discord.lavaplayer.player.event.AudioEventAdapter;
@@ -11,6 +10,7 @@ import com.sedmelluq.discord.lavaplayer.tools.io.MessageInput;
 import com.sedmelluq.discord.lavaplayer.tools.io.MessageOutput;
 import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
+import io.github.john9474.dizzybot.youtube.YtdlpSource;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.time.Duration;
@@ -27,8 +27,7 @@ class PublicPlaylistPlaybackLiveTest {
     source.configure(manager);
     manager.registerSourceManager(source);
     manager.registerSourceManager(
-        new YtdlpAudioSourceManager(
-            System.getProperty("dizzybot.ytdlpPath", "/usr/local/bin/yt-dlp")));
+        new YtdlpSource(System.getProperty("dizzybot.ytdlpPath", "/usr/local/bin/yt-dlp")));
     var failure = new AtomicReference<Throwable>();
     var player = manager.createPlayer();
     player.addListener(

@@ -225,6 +225,24 @@ async def test_audio_player_controls_and_events(monkeypatch: pytest.MonkeyPatch)
         await audio.pause(1, True)
 
 
+async def test_delayed_end_uses_event_track_instead_of_replacement_original() -> None:
+    audio = backend()
+    ended = playable("ended")
+    replacement = playable("replacement")
+    event_player = SimpleNamespace(guild=SimpleNamespace(id=1), _previous=replacement)
+    events: list[tuple[int, PlaybackEndReason, str | None]] = []
+
+    async def handler(guild_id: int, reason: PlaybackEndReason, key: str | None) -> None:
+        events.append((guild_id, reason, key))
+
+    audio.set_event_handler(handler)
+    # Use Wavelink's actual payload: `original` is read from the player, not the event.
+    payload = wavelink.TrackEndEventPayload(event_player, ended, "replaced")  # type: ignore[arg-type]
+    assert payload.original is replacement
+    await audio._on_track_end(payload)
+    assert events == [(1, PlaybackEndReason.REPLACED, ended.encoded)]
+
+
 async def test_audio_refreshes_soundcloud_track_before_playback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

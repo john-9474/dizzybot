@@ -231,8 +231,9 @@ class DefaultAudioBackend(BaseAudioBackend):
 
     @staticmethod
     def _backend_key(payload: Any) -> str | None:
-        original = getattr(payload, "original", None)
-        track = original or getattr(payload, "track", None)
+        # Wavelink's `original` comes from mutable player state and can already
+        # refer to the replacement track when a delayed end event arrives.
+        track = getattr(payload, "track", None) or getattr(payload, "original", None)
         return getattr(track, "encoded", None)
 
     async def _dispatch(self, payload: Any, reason: PlaybackEndReason) -> None:

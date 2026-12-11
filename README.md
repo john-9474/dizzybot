@@ -117,6 +117,9 @@ Discord; DizzyBot does not save or cache media files.
 
 YouTube changes its playback interface frequently. DizzyBot therefore pins yt-dlp so image builds are
 reproducible, while subsequent DizzyBot releases can update the extractor independently of Lavalink.
+Playback prefers a direct audio-only stream and can use the audio from a direct MP4 stream when
+YouTube offers no audio-only format. Both audio images bundle yt-dlp 2026.12.06, including its
+updated YouTube player clients and embedded-player fallback.
 Occasional videos may still be unavailable because of regional, age, account, or rights restrictions.
 
 ## Music sources
@@ -357,6 +360,25 @@ Capture the logs immediately after reproducing the failure. Include the first er
 `Caused by` lines; an excerpt beginning with `at io.undertow...` is already partway through a stack
 trace. The bot logs playback exceptions with the track title, source, server ID, and Lavalink's
 message, severity, and cause. A stuck-track warning also includes the configured threshold.
+
+YouTube errors such as `Sign in to confirm you're not a bot` or `Please sign in` occur while
+resolving the selected video's audio, even if a Spotify playlist imported successfully. Update the
+audio image (or the combined standalone image) to get the current bundled yt-dlp extractor. The
+message alone cannot distinguish an outdated extractor from YouTube restricting that video or the
+server's session/IP. An update cannot guarantee access to every video. LavaSrc tries another mirror
+provider when a search fails, but does not retry SoundCloud if a selected YouTube result fails later
+during playback. DizzyBot reports that failure and continues with the queue. A Discord gateway
+`RESUMED session` message is informational and unrelated to these extractor errors.
+
+An HTTP 403 from `YtdlpAudioTrack` during a Spotify track is a failure fetching its YouTube mirror.
+The bundled source fixes LavaSrc 4.8.3's query-string byte ranges and honours yt-dlp's audio
+availability timestamp; rebuild/update the audio image or combined standalone image to apply it.
+See [LavaSrc #345](https://github.com/topi314/LavaSrc/issues/345). Provider restrictions can still
+cause 403s. There is no three-song failure limit: failed songs are skipped until the queue is
+exhausted. The three-attempt limit applies only to reconnecting an individual radio stream.
+`Starting track` logs include the number of remaining songs, and `Playback queue exhausted`
+precedes the normal idle countdown. A five-minute idle disconnect by itself does not show why
+the queue ran out; retain the preceding playback logs.
 
 `RejectedExecutionException` mentioning `LavalinkPlayer.onTrackStart` and a `Terminated` scheduled
 executor indicates a shut-down Lavalink session. Restart the standalone container, or both Compose

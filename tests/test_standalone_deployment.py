@@ -94,7 +94,7 @@ def test_lavalink_uses_bundled_ytdlp_for_youtube() -> None:
     )
     assert config["lavalink"]["server"]["sources"]["youtube"] is False
     assert config["lavalink"]["server"]["sources"]["http"] is True
-    assert config["plugins"]["lavasrc"]["sources"]["ytdlp"] is True
+    assert config["plugins"]["lavasrc"]["sources"]["ytdlp"] is False
     assert config["plugins"]["lavasrc"]["ytdlp"]["path"] == "/usr/local/bin/yt-dlp"
     assert config["lavalink"]["server"]["sources"]["bandcamp"] is True
     assert config["plugins"]["lavasrc"]["sources"]["applemusic"] is True
