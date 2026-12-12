@@ -17,7 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 class YtdlpProcessTest {
   @TempDir Path temporary;
 
-  private static List<String> command(String... arguments) {
+  static List<String> command(String... arguments) {
     var command = new ArrayList<String>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
     command.add("-cp");

@@ -10,6 +10,7 @@ import java.io.DataInput;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,11 +26,15 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
   static final Duration PLAYLIST_TIMEOUT = Duration.ofSeconds(60);
   static final Duration PLAYBACK_TIMEOUT = Duration.ofSeconds(20);
 
+  private record PreparedAudio(JsonBrowser json, long expires) {}
+
+  private final LinkedHashMap<String, PreparedAudio> prepared = new LinkedHashMap<>();
+
   @Autowired
   public YtdlpSource(Environment environment) {
     super(
         environment.getProperty("plugins.lavasrc.ytdlp.path", "yt-dlp"),
-        environment.getProperty("plugins.lavasrc.ytdlp.searchLimit", Integer.class, 10),
+        environment.getProperty("plugins.lavasrc.ytdlp.searchLimit", Integer.class, 1),
         environment.getProperty("plugins.lavasrc.ytdlp.mixPlaylistLoadLimit", Integer.class, 25),
         environment.getProperty("plugins.lavasrc.ytdlp.playlistLoadLimit", Integer.class, 100),
         arguments(environment, "customLoadArgs", null),
@@ -37,7 +42,7 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
   }
 
   public YtdlpSource(String path) {
-    super(path, 10, null, defaultPlaybackArgs());
+    super(path, 1, null, defaultPlaybackArgs());
   }
 
   private static String[] defaultPlaybackArgs() {
@@ -71,6 +76,31 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
   }
 
   JsonBrowser extract(String uri) throws IOException, InterruptedException {
+    synchronized (prepared) {
+      var ready = prepared.remove(uri);
+      if (ready != null && ready.expires() > System.nanoTime()) return ready.json();
+    }
+    return extractFresh(uri);
+  }
+
+  /** Resolve only the next queued track, retaining no media and no account state. */
+  public void prepare(String uri) throws IOException, InterruptedException {
+    synchronized (prepared) {
+      var ready = prepared.get(uri);
+      if (ready != null && ready.expires() > System.nanoTime()) return;
+    }
+    var json = extractFresh(uri);
+    long delay = YtdlpTrack.availabilityDelay(json, System.currentTimeMillis());
+    if (delay > 0) Thread.sleep(delay);
+    synchronized (prepared) {
+      long now = System.nanoTime();
+      prepared.entrySet().removeIf(entry -> entry.getValue().expires() <= now);
+      prepared.put(uri, new PreparedAudio(json, now + Duration.ofMinutes(2).toNanos()));
+      while (prepared.size() > 128) prepared.remove(prepared.keySet().iterator().next());
+    }
+  }
+
+  private JsonBrowser extractFresh(String uri) throws IOException, InterruptedException {
     var args = new ArrayList<>(List.of(getPath()));
     args.addAll(List.of(getCustomPlaybackArgs()));
     args.add("--no-playlist");

@@ -20,15 +20,28 @@ Both audio images include this source; rebuild the audio or standalone image to 
 Search and single-video metadata processes have a 15-second deadline; playlist imports allow
 60 seconds, and finite-track playback extraction allows 20 seconds. These waits are interruptible
 and kill the extractor and its children on cancellation or timeout, so a hung request cannot
-permanently occupy a LavaPlayer loader thread. Standard error
-is kept separate from JSON output. Playback extraction always disables playlist expansion.
+permanently occupy a LavaPlayer loader thread. Standard error is kept separate from JSON output.
+Playback extraction always disables playlist expansion.
 Failed searches still pass through LavaSrc's provider fallback, including SoundCloud.
 
-The bundled Lavalink stuck threshold is 90 seconds. The former 10-second threshold could skip a
-Spotify track while its mirror was still searching, extracting, or waiting for URL availability.
-The new threshold allows two bounded searches, extraction, and the existing availability wait;
-it also means a genuine playback stall can take up to 90 seconds to skip. Extraction failures log
-the identifier and elapsed time to distinguish a timeout from media-server or decoding errors.
+The bot prepares the next queued YouTube/Spotify/Apple Music/TIDAL track about 45 seconds before
+the current track ends. An internal `dizzybot:prepare:<encoded>` load request runs the existing
+mirror resolver, extracts the selected YouTube stream, and waits for its availability in the
+background. No audio is played or saved. The bot retains one prepared mirror per guild; the
+plugin retains at most 128 extraction results for two minutes and consumes them at playback.
+Queue edits, stopping and disconnecting cancel the background task. Old or failed preparations
+fall back to normal loading. A late skip or the first song can still require a cold extraction.
+Searches request one result because the bot and mirror resolver use only the first result.
+
+The stuck threshold is 30 seconds, reduced from 90 seconds. Background preparation removes the
+normal between-song startup work; the threshold is only a recovery bound, not a latency fix.
+Rebuild both bot and audio images (or the standalone image) to enable preparation. Extraction
+failures log the identifier and elapsed time.
+
+Track events use per-playback identifiers in Lavalink `userData` to retain queue identity.
+The encoded track includes its current position, so its value at natural completion differs
+from its value at loading. The bot accepts those valid ends and rejects events from replaced
+attempts, including repeated occurrences of the same song. Natural ends are logged explicitly.
 
 ## Public Spotify playlists
 
@@ -68,13 +81,18 @@ to check that an imported track survives encoding/cloning and produces audio thr
 mirror. Override the executable location with `-Ddizzybot.ytdlpPath=...` when needed.
 Use `-Ddizzybot.spotifyPlaybackPlaylistId=2BLGhucVxbonIE8RbUZrYJ`
 and `-Ddizzybot.spotifyPlaybackTracks=7` to exercise successive tracks from the reported stalled
-playlist. Each track is restored from its encoding and cloned before decoding audio; the check
-prints startup timings and replaces tracks without waiting for their natural end.
+playlist. Each track is restored from its encoding and cloned, then consumed through natural
+`FINISHED`; the check prints first-frame latency and decoded frame counts. Add
+`-Ddizzybot.spotifyPlaybackPrepared=true` to check prepared playback, or
+`-Ddizzybot.spotifyPlaybackTitles=Untouched|Be Sweet|Ain't It Fun` (quote this argument in your shell)
+to select the songs from a specific report. These consume frames faster than real time and need
+no Discord connection. The Python integration checks route nonzero-position end events through
+the actual backend and guild queue to verify automatic advancement.
 
 To check the three YouTube videos from the December 2026 sign-in failure reports, run
 `mvn -B -ntp -f deploy/lavalink/sources-plugin/pom.xml -Ddizzybot.youtubeLive=true test`.
-This optional check uses the deployment's format selector to decode 100 audio frames from each
-video, including the combined MP4 fallback when an audio-only stream is unavailable. It needs the
+This optional check uses the deployment's format selector to decode each video through natural
+completion, including the combined MP4 fallback when an audio-only stream is unavailable. It needs the
 pinned yt-dlp executable and Deno on `PATH`; `-Ddizzybot.ytdlpPath=...` overrides the executable.
 Provider restrictions can make these live checks fail even when deterministic tests pass.
 

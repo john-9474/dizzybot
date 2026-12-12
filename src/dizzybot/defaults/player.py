@@ -75,6 +75,8 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         self._radio_metadata_task: asyncio.Task[None] | None = None
         self._playback_refresh_interval_seconds = playback_refresh_interval_seconds
         self._playback_refresh_task: asyncio.Task[None] | None = None
+        self._preparation_task: asyncio.Task[None] | None = None
+        self._preparation_key: tuple[str, str] | None = None
         self._lock = asyncio.Lock()
 
     async def connect(self, channel: Any, announce_channel_id: int) -> None:
@@ -126,6 +128,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
             if track is None:
                 LOGGER.info("Playback queue exhausted in guild %d", self.guild_id)
                 self._cancel_playback_refresh_locked()
+                self._cancel_preparation_locked()
                 self._radio_retry_key = None
                 self._radio_retry_attempts = 0
                 self._refresh_idle_timer_locked()
@@ -174,6 +177,7 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         )
 
     async def _update_controls_locked(self) -> None:
+        self._prepare_next_locked()
         if self._announce_channel_id is None:
             return
         track = self._queue.current
@@ -191,9 +195,63 @@ class DefaultGuildPlayer(BaseGuildPlayer):
         )
 
     def _cancel_playback_refresh_locked(self) -> None:
+        self._cancel_preparation_locked()
         if self._playback_refresh_task is not None:
             self._playback_refresh_task.cancel()
         self._playback_refresh_task = None
+
+    def _cancel_preparation_locked(self) -> None:
+        if self._preparation_task is not None:
+            self._preparation_task.cancel()
+        self._preparation_task = None
+        self._preparation_key = None
+
+    def _prepare_next_locked(self) -> None:
+        current = self._queue.current
+        upcoming = self._queue.upcoming()
+        following = (
+            current
+            if self._queue.repeat_mode is RepeatMode.TRACK
+            else upcoming[0]
+            if upcoming
+            else current
+            if self._queue.repeat_mode is RepeatMode.QUEUE
+            else None
+        )
+        if current is None or current.is_stream or following is None:
+            self._cancel_preparation_locked()
+            return
+        key = (self._track_retry_key(current), self._track_retry_key(following))
+        if self._preparation_key == key:
+            return
+        self._cancel_preparation_locked()
+        self._preparation_key = key
+        self._preparation_task = asyncio.create_task(
+            self._prepare_following(current, following),
+            name=f"dizzybot-prepare-next-{self.guild_id}",
+        )
+
+    async def _prepare_following(self, current: Track, following: Track) -> None:
+        try:
+            while True:
+                if not self._backend.is_ready() or self._backend.is_paused(self.guild_id):
+                    await asyncio.sleep(1)
+                    continue
+                remaining = (current.duration_ms or 0) - self._backend.position_ms(self.guild_id)
+                if remaining > 45_000:
+                    await asyncio.sleep(min(5, (remaining - 45_000) / 1000))
+                    continue
+                async with asyncio.timeout(60):
+                    await self._backend.prepare(self.guild_id, following)
+                # Refresh after an extended pause/seek without preloading the playlist.
+                await asyncio.sleep(60)
+        except Exception:
+            LOGGER.warning(
+                "Could not prepare next track %r in guild %d; playback will load it normally",
+                following.title,
+                self.guild_id,
+                exc_info=True,
+            )
 
     async def _refresh_playback_position(self) -> None:
         while True:
@@ -423,7 +481,19 @@ class DefaultGuildPlayer(BaseGuildPlayer):
             if current is None:
                 return
             if backend_key and current.backend_key and backend_key != current.backend_key:
+                LOGGER.debug(
+                    "Ignoring delayed %s event in guild %d for a different track",
+                    reason.value,
+                    self.guild_id,
+                )
                 return
+            LOGGER.info(
+                "Track ended in guild %d: title=%r source=%s reason=%s",
+                self.guild_id,
+                current.title,
+                current.source.value,
+                reason.value,
+            )
             failed = reason in {PlaybackEndReason.LOAD_FAILED, PlaybackEndReason.STUCK}
             retryable_radio_end = current.source is Source.RADIO and (
                 failed or reason is PlaybackEndReason.FINISHED

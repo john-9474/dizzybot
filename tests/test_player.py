@@ -68,6 +68,73 @@ async def test_player_enqueues_advances_and_isolates_state() -> None:
     assert snapshot.upcoming == ()
 
 
+async def test_next_track_preparation_does_not_block_controls_and_follows_queue_changes() -> None:
+    class PreparingAudio(FakeAudioBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started: asyncio.Queue[str] = asyncio.Queue()
+            self.cancelled: asyncio.Queue[str] = asyncio.Queue()
+
+        async def prepare(self, guild_id: int, track) -> None:
+            assert guild_id == 1
+            self.started.put_nowait(track.identifier)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.cancelled.put_nowait(track.identifier)
+
+    audio = PreparingAudio()
+    player = DefaultGuildPlayer(
+        1,
+        audio,
+        DefaultQueue(),
+        FakePresenter(),
+        FakePlaybackControls(),
+        GuildSettings(guild_id=1),
+        queue_limit=10,
+    )
+    await connect(player)
+    audio.positions[1] = 140_000
+    first, second, urgent = (make_track(name) for name in ("first", "second", "urgent"))
+    try:
+        await player.enqueue(ResolveResult((first, second)), 33)
+        assert await asyncio.wait_for(audio.started.get(), 1) == "second"
+        assert (await asyncio.wait_for(player.snapshot(), 1)).current == first
+        await player.enqueue(ResolveResult((urgent,)), 33, next_up=True)
+        assert await asyncio.wait_for(audio.cancelled.get(), 1) == "second"
+        assert await asyncio.wait_for(audio.started.get(), 1) == "urgent"
+        await player.clear()
+        assert await asyncio.wait_for(audio.cancelled.get(), 1) == "urgent"
+        assert player._preparation_task is None
+    finally:
+        await player.leave()
+
+
+async def test_preparation_waits_until_near_end_and_stops_on_disconnect() -> None:
+    class PreparingAudio(FakeAudioBackend):
+        async def prepare(self, guild_id: int, track) -> None:
+            raise AssertionError("This long track is not near its end")
+
+    audio = PreparingAudio()
+    player = DefaultGuildPlayer(
+        1,
+        audio,
+        DefaultQueue(),
+        FakePresenter(),
+        FakePlaybackControls(),
+        GuildSettings(guild_id=1),
+        queue_limit=10,
+    )
+    await connect(player)
+    await player.enqueue(ResolveResult((make_track("first"), make_track("second"))), 33)
+    task = player._preparation_task
+    await asyncio.sleep(0)
+    assert task is not None and not task.done()
+    await player.leave()
+    await asyncio.sleep(0)
+    assert task.cancelled()
+
+
 async def test_skip_stop_clear_move_shuffle_repeat_and_leave() -> None:
     player, audio, _ = make_player()
     await connect(player)

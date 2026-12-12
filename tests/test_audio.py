@@ -8,8 +8,11 @@ import wavelink
 
 from dizzybot.config import LavalinkConfig
 from dizzybot.defaults.audio import DefaultAudioBackend
-from dizzybot.domain import PlaybackEndReason, Source
+from dizzybot.defaults.player import DefaultGuildPlayer
+from dizzybot.defaults.queue import DefaultQueue
+from dizzybot.domain import GuildSettings, PlaybackEndReason, ResolveResult, Source
 from dizzybot.errors import AudioBackendError, MediaUnavailableError, PlayerStateError
+from tests.fakes import FakePlaybackControls, FakePresenter
 
 
 def playable(
@@ -53,6 +56,7 @@ class FakeWavelinkPlayer:
         self.connected = False
 
     async def play(self, track: Any, **kwargs: Any) -> None:
+        self.current = track
         self.played = track
         self.play_kwargs = kwargs
         self.volume = kwargs["volume"]
@@ -267,7 +271,7 @@ async def test_audio_refreshes_soundcloud_track_before_playback(
     monkeypatch.setattr(wavelink.Pool, "fetch_tracks", fetch_tracks)
     track = audio._track(original)
     await audio.play(1, track, 70)
-    assert player.played is fresh
+    assert player.played.encoded == fresh.encoded
 
     events: list[tuple[int, PlaybackEndReason, str | None]] = []
 
@@ -371,7 +375,7 @@ async def test_audio_refreshes_radio_stream_before_playback(
     track = audio._track(original)
     await audio.play(1, track, 70)
 
-    assert player.played is fresh
+    assert player.played.encoded == fresh.encoded
 
 
 async def test_audio_tracks_node_disconnect_and_restores_unresumed_players() -> None:
@@ -405,3 +409,189 @@ async def test_audio_preserves_resumed_lavalink_players() -> None:
 
     assert audio.is_ready() is True
     assert player.voice_update_count == 0
+
+
+def event_track(played: wavelink.Playable, position: int) -> wavelink.Playable:
+    # Lavalink calls encodeTrack again for events; its encoding includes position.
+    return wavelink.Playable(
+        {
+            **played.raw_data,
+            "encoded": f"{played.encoded}-position-{position}",
+            "info": {**played.raw_data["info"], "position": position},
+            "userData": dict(played.extras),
+        }
+    )
+
+
+async def test_natural_end_with_changed_encoding_advances_real_backend_queue() -> None:
+    audio = backend()
+    audio._ready = True
+    transport = FakeWavelinkPlayer(5)
+    audio._players[1] = transport  # type: ignore[assignment]
+    player = DefaultGuildPlayer(
+        1,
+        audio,
+        DefaultQueue(),
+        FakePresenter(),
+        FakePlaybackControls(),
+        GuildSettings(guild_id=1),
+        queue_limit=10,
+    )
+    tracks = tuple(audio._track(playable(str(index), source="spotify")) for index in range(4))
+
+    async def handler(guild: int, reason: PlaybackEndReason, key: str | None) -> None:
+        assert guild == 1
+        await player.handle_track_end(reason, key)
+
+    audio.set_event_handler(handler)
+    try:
+        await player.enqueue(ResolveResult(tracks), 33)
+        for index in range(4):
+            assert (await player.snapshot()).current == tracks[index]
+            ended = transport.played
+            transport._previous = playable("unrelated-replacement")
+            await audio._on_track_end(
+                wavelink.TrackEndEventPayload(
+                    SimpleNamespace(guild=SimpleNamespace(id=1), _previous=transport._previous),
+                    event_track(ended, 180_000),
+                    "finished",
+                )
+            )  # type: ignore[arg-type]
+        assert (await player.snapshot()).current is None
+    finally:
+        await player.leave()
+
+
+async def test_repeated_track_ignores_old_attempt_and_accepts_late_stop_acknowledgement() -> None:
+    audio = backend()
+    audio._ready = True
+    transport = FakeWavelinkPlayer(5)
+    audio._players[1] = transport  # type: ignore[assignment]
+    track = audio._track(playable("repeat", source="spotify"))
+    events: list[tuple[int, PlaybackEndReason, str | None]] = []
+
+    async def handler(guild: int, reason: PlaybackEndReason, key: str | None) -> None:
+        events.append((guild, reason, key))
+
+    audio.set_event_handler(handler)
+    payload_player = SimpleNamespace(guild=SimpleNamespace(id=1))
+    await audio.play(1, track, 75)
+    first = transport.played
+    await audio.stop(1)
+    await audio.play(1, track, 75)
+    second = transport.played
+    assert first.extras.dizzybot_playback_token != second.extras.dizzybot_playback_token
+    assert dict(track.backend_data.extras) == {}
+    await audio._on_track_end(
+        SimpleNamespace(player=payload_player, track=event_track(first, 999), reason="stopped")
+    )
+    await audio._on_track_end(
+        SimpleNamespace(player=payload_player, track=event_track(first, 1000), reason="finished")
+    )
+    await audio._on_track_end(
+        SimpleNamespace(player=payload_player, track=event_track(second, 1000), reason="finished")
+    )
+    assert events == [
+        (1, PlaybackEndReason.STOPPED, track.backend_key),
+        (1, PlaybackEndReason.FINISHED, track.backend_key),
+    ]
+
+
+async def test_exception_and_end_at_different_positions_advance_once() -> None:
+    audio = backend()
+    audio._ready = True
+    transport = FakeWavelinkPlayer(5)
+    audio._players[1] = transport  # type: ignore[assignment]
+    original = playable(source="spotify")
+    await audio.play(1, audio._track(original), 75)
+    events = []
+
+    async def handler(guild: int, reason: PlaybackEndReason, key: str | None) -> None:
+        events.append((guild, reason, key))
+
+    audio.set_event_handler(handler)
+    payload_player = SimpleNamespace(guild=SimpleNamespace(id=1))
+    await audio._on_track_exception(
+        SimpleNamespace(player=payload_player, track=event_track(transport.played, 50))
+    )
+    await audio._on_track_end(
+        SimpleNamespace(
+            player=payload_player, track=event_track(transport.played, 100), reason="finished"
+        )
+    )
+    assert events == [(1, PlaybackEndReason.LOAD_FAILED, original.encoded)]
+
+
+async def test_prepared_mirror_is_used_and_keeps_spotify_queue_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    audio = backend()
+    audio._ready = True
+    transport = FakeWavelinkPlayer(5)
+    audio._players[1] = transport  # type: ignore[assignment]
+    track = audio._track(playable("spotify", source="spotify"))
+    track.backend_data.extras = {"requester": 42}
+    mirror = playable("mirror", source="youtube")
+
+    async def fetch(identifier: str) -> list[wavelink.Playable]:
+        assert identifier == "dizzybot:prepare:" + track.backend_key
+        return [mirror]
+
+    monkeypatch.setattr(wavelink.Pool, "fetch_tracks", fetch)
+    await audio.prepare(1, track)
+    await audio.play(1, track, 75)
+    assert transport.played.encoded == mirror.encoded
+    assert transport.played.extras.requester == 42
+    assert (
+        audio._backend_key(SimpleNamespace(track=event_track(transport.played, 1000)))
+        == track.backend_key
+    )
+    await audio.prepare(1, track)
+    key, prepared, when = audio._prepared_tracks[1]
+    audio._prepared_tracks[1] = (key, prepared, when - 121)
+    await audio.play(1, track, 75)
+    assert transport.played.encoded == track.backend_key
+
+
+async def test_skip_after_server_finished_preserves_next_occurrence_of_same_song() -> None:
+    audio = backend()
+    audio._ready = True
+    transport = FakeWavelinkPlayer(5)
+    audio._players[1] = transport  # type: ignore[assignment]
+    player = DefaultGuildPlayer(
+        1,
+        audio,
+        DefaultQueue(),
+        FakePresenter(),
+        FakePlaybackControls(),
+        GuildSettings(guild_id=1),
+        queue_limit=10,
+    )
+    same = audio._track(playable("same", source="spotify"))
+    following = audio._track(playable("following", source="spotify"))
+
+    async def handler(guild: int, reason: PlaybackEndReason, key: str | None) -> None:
+        await player.handle_track_end(reason, key)
+
+    audio.set_event_handler(handler)
+    payload_player = SimpleNamespace(guild=SimpleNamespace(id=1))
+    try:
+        await player.enqueue(ResolveResult((same, same, following)), 33)
+        first = transport.played
+        transport.current = None  # WebSocket cleared it; the natural end callback is still pending.
+        await player.skip()
+        second = transport.played
+        await audio._on_track_end(
+            SimpleNamespace(
+                player=payload_player, track=event_track(first, 1000), reason="finished"
+            )
+        )
+        await audio._on_track_end(
+            SimpleNamespace(
+                player=payload_player, track=event_track(second, 1000), reason="finished"
+            )
+        )
+        assert (await player.snapshot()).current == following
+        assert not player._ignored_end_events
+    finally:
+        await player.leave()

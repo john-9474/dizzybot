@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections import Counter
 from collections.abc import Iterable
 from typing import Any, ClassVar
+from uuid import uuid4
 
 import wavelink
 
@@ -16,6 +18,8 @@ LOGGER = logging.getLogger(__name__)
 
 
 class DefaultAudioBackend(BaseAudioBackend):
+    _PLAYBACK_TOKEN = "dizzybot_playback_token"
+    _QUEUE_KEY = "dizzybot_queue_key"
     _END_REASONS: ClassVar[dict[str, PlaybackEndReason]] = {
         "finished": PlaybackEndReason.FINISHED,
         "loadfailed": PlaybackEndReason.LOAD_FAILED,
@@ -30,6 +34,9 @@ class DefaultAudioBackend(BaseAudioBackend):
         self._players: dict[int, wavelink.Player] = {}
         self._backend_key_aliases: dict[int, dict[str, str]] = {}
         self._track_exceptions: dict[int, Counter[str]] = {}
+        self._playback_tokens: dict[int, str] = {}
+        self._stop_requested: set[str] = set()
+        self._prepared_tracks: dict[int, tuple[str, wavelink.Playable, float]] = {}
         self._ready = False
         self._client: Any | None = None
 
@@ -142,6 +149,10 @@ class DefaultAudioBackend(BaseAudioBackend):
         player = self._players.pop(guild_id, None)
         self._backend_key_aliases.pop(guild_id, None)
         self._track_exceptions.pop(guild_id, None)
+        token = self._playback_tokens.pop(guild_id, None)
+        if token:
+            self._stop_requested.discard(token)
+        self._prepared_tracks.pop(guild_id, None)
         if player is not None and player.connected:
             await player.disconnect()
 
@@ -157,14 +168,46 @@ class DefaultAudioBackend(BaseAudioBackend):
         if not isinstance(track.backend_data, wavelink.Playable):
             raise AudioBackendError("The selected audio backend cannot play that track.")
         playable = track.backend_data
+        prepared = self._prepared_tracks.pop(guild_id, None)
+        if prepared and prepared[0] == track.backend_key and time.monotonic() - prepared[2] < 120:
+            playable = prepared[1]
         if track.source is Source.SOUNDCLOUD:
             playable = await self._refresh_soundcloud_track(track, playable)
         elif track.source is Source.RADIO:
             playable = await self._refresh_radio_track(track, playable)
         if playable.encoded and track.backend_key:
-            aliases = self._backend_key_aliases.setdefault(guild_id, {})
-            aliases[playable.encoded] = track.backend_key
-        await self._player(guild_id).play(playable, volume=volume, replace=True)
+            self._backend_key_aliases[guild_id] = {playable.encoded: track.backend_key}
+        # Lavalink re-encodes position in each event. Keep queue identity and the
+        # individual playback attempt in userData instead of comparing encodings.
+        token = uuid4().hex
+        extras = {**dict(playable.extras), **dict(track.backend_data.extras)}
+        playable = wavelink.Playable(playable.raw_data)
+        playable.extras = {
+            **extras,
+            self._PLAYBACK_TOKEN: token,
+            self._QUEUE_KEY: track.backend_key,
+        }
+        self._playback_tokens[guild_id] = token
+        self._track_exceptions.pop(guild_id, None)
+        try:
+            await self._player(guild_id).play(playable, volume=volume, replace=True)
+        except Exception:
+            if self._playback_tokens.get(guild_id) == token:
+                self._playback_tokens.pop(guild_id, None)
+            raise
+
+    async def prepare(self, guild_id: int, track: Track) -> None:
+        if (
+            not track.backend_key
+            or track.is_stream
+            or track.source
+            not in {Source.YOUTUBE, Source.SPOTIFY, Source.APPLE_MUSIC, Source.TIDAL}
+        ):
+            return
+        loaded = await wavelink.Pool.fetch_tracks("dizzybot:prepare:" + track.backend_key)
+        candidates = loaded.tracks if isinstance(loaded, wavelink.Playlist) else loaded
+        if candidates and self.is_connected(guild_id):
+            self._prepared_tracks[guild_id] = (track.backend_key, candidates[0], time.monotonic())
 
     async def _refresh_soundcloud_track(
         self, track: Track, original: wavelink.Playable
@@ -195,6 +238,9 @@ class DefaultAudioBackend(BaseAudioBackend):
 
     async def stop(self, guild_id: int) -> None:
         player = self._player(guild_id)
+        token = self._playback_tokens.get(guild_id)
+        if token:
+            self._stop_requested.add(token)
         if player.current is not None:
             await player.skip(force=True)
 
@@ -229,14 +275,34 @@ class DefaultAudioBackend(BaseAudioBackend):
         guild = getattr(player, "guild", None)
         return getattr(guild, "id", None)
 
-    @staticmethod
-    def _backend_key(payload: Any) -> str | None:
+    @classmethod
+    def _backend_key(cls, payload: Any) -> str | None:
         # Wavelink's `original` comes from mutable player state and can already
         # refer to the replacement track when a delayed end event arrives.
         track = getattr(payload, "track", None) or getattr(payload, "original", None)
+        queue_key = getattr(getattr(track, "extras", None), cls._QUEUE_KEY, None)
+        if isinstance(queue_key, str):
+            return queue_key
         return getattr(track, "encoded", None)
 
-    async def _dispatch(self, payload: Any, reason: PlaybackEndReason) -> None:
+    @classmethod
+    def _event_token(cls, payload: Any) -> str | None:
+        return getattr(
+            getattr(getattr(payload, "track", None), "extras", None), cls._PLAYBACK_TOKEN, None
+        )
+
+    def _is_current_event(self, payload: Any) -> bool:
+        token = self._event_token(payload)
+        guild_id = self._guild_id(payload)
+        return token is None or (
+            guild_id is not None and self._playback_tokens.get(guild_id) == token
+        )
+
+    async def _dispatch(
+        self, payload: Any, reason: PlaybackEndReason, *, requested_stop: bool = False
+    ) -> None:
+        if not requested_stop and not self._is_current_event(payload):
+            return
         guild_id = self._guild_id(payload)
         if guild_id is not None and self._handler is not None:
             backend_key = self._backend_key(payload)
@@ -246,6 +312,12 @@ class DefaultAudioBackend(BaseAudioBackend):
             await self._handler(guild_id, reason, backend_key)
 
     async def _on_track_end(self, payload: wavelink.TrackEndEventPayload) -> None:
+        token = self._event_token(payload)
+        requested_stop = token in self._stop_requested
+        if token:
+            self._stop_requested.discard(token)
+        if not requested_stop and not self._is_current_event(payload):
+            return
         reason = self._END_REASONS.get(payload.reason.lower(), PlaybackEndReason.STOPPED)
         guild_id = self._guild_id(payload)
         backend_key = self._backend_key(payload)
@@ -258,9 +330,11 @@ class DefaultAudioBackend(BaseAudioBackend):
                 if not exceptions:
                     self._track_exceptions.pop(guild_id, None)
                 reason = PlaybackEndReason.LOAD_FAILED
-        await self._dispatch(payload, reason)
+        await self._dispatch(payload, reason, requested_stop=requested_stop)
 
     async def _on_track_exception(self, payload: wavelink.TrackExceptionEventPayload) -> None:
+        if not self._is_current_event(payload):
+            return
         exception = getattr(payload, "exception", {})
         LOGGER.error(
             "Track playback failed in guild %s: title=%r source=%s severity=%s message=%s cause=%s",
@@ -305,6 +379,8 @@ class DefaultAudioBackend(BaseAudioBackend):
                 continue
             current = player.current
             backend_key = getattr(current, "encoded", None)
+            if current is not None:
+                backend_key = getattr(current.extras, self._QUEUE_KEY, backend_key)
             if backend_key is not None:
                 backend_key = self._backend_key_aliases.get(guild_id, {}).get(
                     backend_key, backend_key

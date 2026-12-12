@@ -32,8 +32,8 @@ lavalink:
     frameBufferDurationMs: 5000
     opusEncodingQuality: 10
     resamplingQuality: MEDIUM
-    # Spotify mirrors may need two searches (15s each), extraction (20s), and URL availability (30s).
-    trackStuckThresholdMs: 90000
+    # Prepare the next track during playback; retain a short recovery window for genuine stalls.
+    trackStuckThresholdMs: 30000
     useSeekGhosting: true
     playerUpdateInterval: 5
     soundcloudSearchEnabled: true
@@ -89,7 +89,7 @@ plugins:
       token: "${TIDAL_TOKEN:}"
     ytdlp:
       path: "/usr/local/bin/yt-dlp"
-      searchLimit: 10
+      searchLimit: 1
       mixPlaylistLoadLimit: 25
       playlistLoadLimit: 100
       customPlaybackArgs:
