@@ -3,13 +3,16 @@ package io.github.john9474.dizzybot.youtube;
 import com.github.topi314.lavasrc.ExtendedAudioTrack;
 import com.github.topi314.lavasrc.ytdlp.YtdlpAudioSourceManager;
 import com.sedmelluq.discord.lavaplayer.tools.JsonBrowser;
+import com.sedmelluq.discord.lavaplayer.track.AudioItem;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
 import java.io.DataInput;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
@@ -17,6 +20,11 @@ import org.springframework.stereotype.Service;
 /** Retain LavaSrc search and encoding, replacing only its finite-track HTTP playback. */
 @Service
 public final class YtdlpSource extends YtdlpAudioSourceManager {
+  private static final Logger log = LoggerFactory.getLogger(YtdlpSource.class);
+  static final Duration LOAD_TIMEOUT = Duration.ofSeconds(15);
+  static final Duration PLAYLIST_TIMEOUT = Duration.ofSeconds(60);
+  static final Duration PLAYBACK_TIMEOUT = Duration.ofSeconds(20);
+
   @Autowired
   public YtdlpSource(Environment environment) {
     super(
@@ -65,16 +73,53 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
   JsonBrowser extract(String uri) throws IOException, InterruptedException {
     var args = new ArrayList<>(List.of(getPath()));
     args.addAll(List.of(getCustomPlaybackArgs()));
+    args.add("--no-playlist");
     args.add(uri);
-    var process = new ProcessBuilder(args).redirectErrorStream(true).start();
+    return run(args, PLAYBACK_TIMEOUT, uri);
+  }
+
+  @Override
+  public AudioItem getItem(String identifier) throws IOException {
+    var args = new ArrayList<>(List.of(getPath()));
+    args.addAll(List.of(getCustomLoadArgs()));
+    if (identifier.contains("list=")) {
+      args.add("--playlist-items");
+      args.add(
+          "1:"
+              + (identifier.contains("list=RD")
+                  ? getMixPlaylistLoadLimit()
+                  : getPlaylistLoadLimit()));
+    }
+    args.add(identifier);
     try {
-      String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (process.waitFor() != 0) {
-        throw new IOException("yt-dlp could not extract audio: " + output);
-      }
-      return JsonBrowser.parse(output);
-    } finally {
-      process.destroyForcibly();
+      var json =
+          run(args, identifier.contains("list=") ? PLAYLIST_TIMEOUT : LOAD_TIMEOUT, identifier);
+      return switch (json.get("_type").text()) {
+        case "playlist" -> parsePlaylist(json);
+        case "video" -> {
+          json.put("url", json.get("webpage_url").text());
+          yield parseVideo(json);
+        }
+        default -> null;
+      };
+    } catch (InterruptedException error) {
+      Thread.currentThread().interrupt();
+      throw new IOException("yt-dlp metadata request was cancelled.", error);
+    }
+  }
+
+  private JsonBrowser run(List<String> arguments, Duration timeout, String identifier)
+      throws IOException, InterruptedException {
+    long started = System.nanoTime();
+    try {
+      return YtdlpProcess.run(arguments, timeout);
+    } catch (IOException error) {
+      log.warn(
+          "yt-dlp failed for {} after {} ms: {}",
+          identifier,
+          Duration.ofNanos(System.nanoTime() - started).toMillis(),
+          error.getMessage());
+      throw error;
     }
   }
 }

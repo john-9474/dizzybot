@@ -32,7 +32,8 @@ lavalink:
     frameBufferDurationMs: 5000
     opusEncodingQuality: 10
     resamplingQuality: MEDIUM
-    trackStuckThresholdMs: 10000
+    # Spotify mirrors may need two searches (15s each), extraction (20s), and URL availability (30s).
+    trackStuckThresholdMs: 90000
     useSeekGhosting: true
     playerUpdateInterval: 5
     soundcloudSearchEnabled: true

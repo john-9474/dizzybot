@@ -17,6 +17,19 @@ some newly issued URLs immediately returns 403. WebM and MP4/M4A use the existin
 decoders. Live playback continues through LavaSrc. Provider restrictions can still reject videos.
 Both audio images include this source; rebuild the audio or standalone image to apply the change.
 
+Search and single-video metadata processes have a 15-second deadline; playlist imports allow
+60 seconds, and finite-track playback extraction allows 20 seconds. These waits are interruptible
+and kill the extractor and its children on cancellation or timeout, so a hung request cannot
+permanently occupy a LavaPlayer loader thread. Standard error
+is kept separate from JSON output. Playback extraction always disables playlist expansion.
+Failed searches still pass through LavaSrc's provider fallback, including SoundCloud.
+
+The bundled Lavalink stuck threshold is 90 seconds. The former 10-second threshold could skip a
+Spotify track while its mirror was still searching, extracting, or waiting for URL availability.
+The new threshold allows two bounded searches, extraction, and the existing availability wait;
+it also means a genuine playback stall can take up to 90 seconds to skip. Extraction failures log
+the identifier and elapsed time to distinguish a timeout from media-server or decoding errors.
+
 ## Public Spotify playlists
 
 The source also accepts Spotify's renamed Web API playlist fields (`items` in playlist
@@ -53,6 +66,10 @@ playlist fields and pagination. This additional test skips when credentials are 
 With the image's `yt-dlp` and Deno binaries available, add `-Ddizzybot.spotifyPlaybackLive=true`
 to check that an imported track survives encoding/cloning and produces audio through the YouTube
 mirror. Override the executable location with `-Ddizzybot.ytdlpPath=...` when needed.
+Use `-Ddizzybot.spotifyPlaybackPlaylistId=2BLGhucVxbonIE8RbUZrYJ`
+and `-Ddizzybot.spotifyPlaybackTracks=7` to exercise successive tracks from the reported stalled
+playlist. Each track is restored from its encoding and cloned before decoding audio; the check
+prints startup timings and replaces tracks without waiting for their natural end.
 
 To check the three YouTube videos from the December 2026 sign-in failure reports, run
 `mvn -B -ntp -f deploy/lavalink/sources-plugin/pom.xml -Ddizzybot.youtubeLive=true test`.

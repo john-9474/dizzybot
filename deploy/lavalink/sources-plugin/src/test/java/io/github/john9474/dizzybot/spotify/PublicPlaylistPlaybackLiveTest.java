@@ -39,31 +39,47 @@ class PublicPlaylistPlaybackLiveTest {
           }
         });
     try {
-      var playlist = (AudioPlaylist) source.loadPublicPlaylist("1fhVgfFO3TfNtRSf9dd7gM");
-      var track = playlist.getTracks().get(0);
-      var bytes = new ByteArrayOutputStream();
-      manager.encodeTrack(new MessageOutput(bytes), track);
-      var decoded =
-          manager.decodeTrack(new MessageInput(new ByteArrayInputStream(bytes.toByteArray())))
-              .decodedTrack;
-      assertEquals(track.getInfo().title, decoded.getInfo().title);
-      player.playTrack(decoded.makeClone());
-      assertTimeoutPreemptively(
-          Duration.ofSeconds(60),
-          () -> {
-            int received = 0;
-            while (received < 100) {
-              if (failure.get() != null)
-                throw new AssertionError("Spotify mirroring failed", failure.get());
-              var frame = player.provide();
-              if (frame == null) Thread.sleep(5);
-              else if (!frame.isTerminator()) {
-                assertTrue(frame.getDataLength() > 0);
-                received++;
+      var playlist =
+          (AudioPlaylist)
+              source.loadPublicPlaylist(
+                  System.getProperty(
+                      "dizzybot.spotifyPlaybackPlaylistId", "1fhVgfFO3TfNtRSf9dd7gM"));
+      int count = Integer.getInteger("dizzybot.spotifyPlaybackTracks", 1);
+      assertTrue(count > 0 && count <= playlist.getTracks().size());
+      for (var track : playlist.getTracks().subList(0, count)) {
+        failure.set(null);
+        var bytes = new ByteArrayOutputStream();
+        manager.encodeTrack(new MessageOutput(bytes), track);
+        var decoded =
+            manager.decodeTrack(new MessageInput(new ByteArrayInputStream(bytes.toByteArray())))
+                .decodedTrack;
+        assertEquals(track.getInfo().title, decoded.getInfo().title);
+        long started = System.nanoTime();
+        player.playTrack(decoded.makeClone());
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(90),
+            () -> {
+              int received = 0;
+              while (received < 100) {
+                if (failure.get() != null)
+                  throw new AssertionError(
+                      "Spotify mirroring failed: " + track.getInfo().title, failure.get());
+                var frame = player.provide();
+                if (frame == null) Thread.sleep(5);
+                else if (!frame.isTerminator()) {
+                  assertTrue(frame.getDataLength() > 0);
+                  received++;
+                }
               }
-            }
-          });
-      System.out.println("Decoded and played public Spotify track: " + track.getInfo().title);
+            });
+        player.stopTrack();
+        System.out.println(
+            "Decoded and played public Spotify track: "
+                + track.getInfo().title
+                + " (startup + 100 frames: "
+                + Duration.ofNanos(System.nanoTime() - started).toMillis()
+                + " ms)");
+      }
     } finally {
       player.destroy();
       manager.shutdown();
