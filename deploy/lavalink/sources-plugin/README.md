@@ -6,42 +6,39 @@ registrations as shown in `../application.yml` so each source name is registered
 
 ## YouTube media playback
 
-The bundled yt-dlp source retains LavaSrc's searches, playlists, source name and encoded-track
-format. Finite tracks use bounded 1 MiB HTTP `Range` headers, including the first request, instead
-of appending `range` to signed media URLs. The reader preserves yt-dlp's playback headers and
-supports chunk transitions, backward/forward seeking and unknown file sizes. This addresses
-[LavaSrc #345](https://github.com/topi314/LavaSrc/issues/345), which also affects Spotify mirrors.
+The bundled source retains LavaSrc's `youtube` source name and encoded-track format. Normal
+searches and finite playback use youtube-source 1.18.2 with the public VISIONOS client used by
+our previously fast yt-dlp route. Search and playback use separate HTTP contexts to keep browser
+search state separate from media loading. This path does not start a subprocess,
+wait for TV-client availability, prepare queued tracks, or cache signed media URLs.
+The disabled `youtube-plugin` registration supplies the library; only the bundled source is
+registered for `youtube`. Do not enable the plugin's own source alongside it.
 
-Playback waits for yt-dlp's `available_at` timestamp when present (at most 30 seconds); opening
-some newly issued URLs immediately returns 403. WebM and MP4/M4A use the existing LavaPlayer
-decoders. Live playback continues through LavaSrc. Provider restrictions can still reject videos.
-Both audio images include this source; rebuild the audio or standalone image to apply the change.
+If native playback fails before producing audio, the source falls back to the pinned yt-dlp.
+It never restarts a partly heard song or treats cancellation as a reason to retry. Videos that
+require this fallback can still start more slowly. Native metadata failures also fall back;
+large playlists continue through yt-dlp's bounded playlist loader.
 
-Search and single-video metadata processes have a 15-second deadline; playlist imports allow
-60 seconds, and finite-track playback extraction allows 20 seconds. These waits are interruptible
-and kill the extractor and its children on cancellation or timeout, so a hung request cannot
-permanently occupy a LavaPlayer loader thread. Standard error is kept separate from JSON output.
-Playback extraction always disables playlist expansion.
-Failed searches still pass through LavaSrc's provider fallback, including SoundCloud.
+Fallback finite tracks use bounded 1 MiB HTTP `Range` headers, including the first request,
+instead of appending `range` to signed media URLs. The reader preserves yt-dlp's playback headers
+and supports chunk transitions, seeking and unknown file sizes. This addresses
+[LavaSrc #345](https://github.com/topi314/LavaSrc/issues/345). WebM and MP4/M4A use the existing
+LavaPlayer decoders. Live playback continues through LavaSrc.
 
-The bot prepares the next queued YouTube/Spotify/Apple Music/TIDAL track about 45 seconds before
-the current track ends. An internal `dizzybot:prepare:<encoded>` load request runs the existing
-mirror resolver, extracts the selected YouTube stream, and waits for its availability in the
-background. No audio is played or saved. The bot retains one prepared mirror per guild; the
-plugin retains at most 128 extraction results for two minutes and consumes them at playback.
-Queue edits, stopping and disconnecting cancel the background task. Old or failed preparations
-fall back to normal loading. A late skip or the first song can still require a cold extraction.
-Searches request one result because the bot and mirror resolver use only the first result.
-
-The stuck threshold is 30 seconds, reduced from 90 seconds. Background preparation removes the
-normal between-song startup work; the threshold is only a recovery bound, not a latency fix.
-Rebuild both bot and audio images (or the standalone image) to enable preparation. Extraction
-failures log the identifier and elapsed time.
+Fallback playback honours `available_at` (at most 30 seconds), because TV-client media URLs can
+return 403 before that time. yt-dlp search/single-video metadata processes have a 15-second
+wall-clock deadline; playlist imports allow 60 seconds and playback extraction allows 20 seconds.
+These waits are interruptible and kill the extractor and its children on cancellation or timeout.
+Standard error stays separate from JSON. Playback extraction disables playlist expansion.
+The Lavalink stuck threshold remains a 30-second recovery bound.
 
 Track events use per-playback identifiers in Lavalink `userData` to retain queue identity.
-The encoded track includes its current position, so its value at natural completion differs
-from its value at loading. The bot accepts those valid ends and rejects events from replaced
-attempts, including repeated occurrences of the same song. Natural ends are logged explicitly.
+Encoded tracks include their current position, so natural-end encodings differ from load-time
+encodings. The bot accepts those ends and rejects delayed events from replaced attempts,
+including repeated occurrences of the same song. Natural ends are logged explicitly.
+
+Rebuild both bot and audio images (or the standalone image) when upgrading from the version with
+next-track preparation. Provider restrictions can still reject individual videos.
 
 ## Public Spotify playlists
 
@@ -82,8 +79,9 @@ mirror. Override the executable location with `-Ddizzybot.ytdlpPath=...` when ne
 Use `-Ddizzybot.spotifyPlaybackPlaylistId=2BLGhucVxbonIE8RbUZrYJ`
 and `-Ddizzybot.spotifyPlaybackTracks=7` to exercise successive tracks from the reported stalled
 playlist. Each track is restored from its encoding and cloned, then consumed through natural
-`FINISHED`; the check prints first-frame latency and decoded frame counts. Add
-`-Ddizzybot.spotifyPlaybackPrepared=true` to check prepared playback, or
+`FINISHED` and also checks immediate skips without lookahead. The check prints first-frame latency
+and decoded frame counts. Add `-Ddizzybot.requireFastPlayback=true` to require cold/skip startup
+under three seconds for the selected tracks. Use
 `-Ddizzybot.spotifyPlaybackTitles=Untouched|Be Sweet|Ain't It Fun` (quote this argument in your shell)
 to select the songs from a specific report. These consume frames faster than real time and need
 no Discord connection. The Python integration checks route nonzero-position end events through

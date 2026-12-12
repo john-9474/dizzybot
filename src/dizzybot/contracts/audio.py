@@ -34,10 +34,6 @@ class BaseAudioBackend(ABC):
     @abstractmethod
     async def play(self, guild_id: int, track: Track, volume: int) -> None: ...
 
-    async def prepare(self, guild_id: int, track: Track) -> None:
-        """Optionally resolve the next track without starting audio playback."""
-        return None
-
     @abstractmethod
     async def stop(self, guild_id: int) -> None: ...
 

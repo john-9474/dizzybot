@@ -2,23 +2,30 @@ package io.github.john9474.dizzybot.youtube;
 
 import com.github.topi314.lavasrc.ExtendedAudioTrack;
 import com.github.topi314.lavasrc.ytdlp.YtdlpAudioSourceManager;
+import com.github.topi314.lavasrc.ytdlp.YtdlpAudioTrack;
 import com.sedmelluq.discord.lavaplayer.tools.JsonBrowser;
 import com.sedmelluq.discord.lavaplayer.track.AudioItem;
+import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
+import com.sedmelluq.discord.lavaplayer.track.BasicAudioPlaylist;
+import com.sedmelluq.discord.lavaplayer.track.InternalAudioTrack;
 import java.io.DataInput;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.impl.client.HttpClientBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
-/** Retain LavaSrc search and encoding, replacing only its finite-track HTTP playback. */
+/** Retain LavaSrc encoding, with native YouTube loading and bounded yt-dlp fallback. */
 @Service
 public final class YtdlpSource extends YtdlpAudioSourceManager {
   private static final Logger log = LoggerFactory.getLogger(YtdlpSource.class);
@@ -26,9 +33,7 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
   static final Duration PLAYLIST_TIMEOUT = Duration.ofSeconds(60);
   static final Duration PLAYBACK_TIMEOUT = Duration.ofSeconds(20);
 
-  private record PreparedAudio(JsonBrowser json, long expires) {}
-
-  private final LinkedHashMap<String, PreparedAudio> prepared = new LinkedHashMap<>();
+  private final NativeYoutube nativeYoutube;
 
   @Autowired
   public YtdlpSource(Environment environment) {
@@ -39,10 +44,16 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
         environment.getProperty("plugins.lavasrc.ytdlp.playlistLoadLimit", Integer.class, 100),
         arguments(environment, "customLoadArgs", null),
         arguments(environment, "customPlaybackArgs", defaultPlaybackArgs()));
+    nativeYoutube = new NativeYoutube();
   }
 
   public YtdlpSource(String path) {
+    this(path, new NativeYoutube());
+  }
+
+  YtdlpSource(String path, NativeYoutube nativeYoutube) {
     super(path, 1, null, defaultPlaybackArgs());
+    this.nativeYoutube = nativeYoutube;
   }
 
   private static String[] defaultPlaybackArgs() {
@@ -76,31 +87,6 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
   }
 
   JsonBrowser extract(String uri) throws IOException, InterruptedException {
-    synchronized (prepared) {
-      var ready = prepared.remove(uri);
-      if (ready != null && ready.expires() > System.nanoTime()) return ready.json();
-    }
-    return extractFresh(uri);
-  }
-
-  /** Resolve only the next queued track, retaining no media and no account state. */
-  public void prepare(String uri) throws IOException, InterruptedException {
-    synchronized (prepared) {
-      var ready = prepared.get(uri);
-      if (ready != null && ready.expires() > System.nanoTime()) return;
-    }
-    var json = extractFresh(uri);
-    long delay = YtdlpTrack.availabilityDelay(json, System.currentTimeMillis());
-    if (delay > 0) Thread.sleep(delay);
-    synchronized (prepared) {
-      long now = System.nanoTime();
-      prepared.entrySet().removeIf(entry -> entry.getValue().expires() <= now);
-      prepared.put(uri, new PreparedAudio(json, now + Duration.ofMinutes(2).toNanos()));
-      while (prepared.size() > 128) prepared.remove(prepared.keySet().iterator().next());
-    }
-  }
-
-  private JsonBrowser extractFresh(String uri) throws IOException, InterruptedException {
     var args = new ArrayList<>(List.of(getPath()));
     args.addAll(List.of(getCustomPlaybackArgs()));
     args.add("--no-playlist");
@@ -110,6 +96,23 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
 
   @Override
   public AudioItem getItem(String identifier) throws IOException {
+    if (nativeYoutube != null && !identifier.contains("list=")) {
+      try {
+        String nativeIdentifier = identifier.replaceFirst("^ytsearch\\d+:", "ytsearch:");
+        var item = nativeYoutube.load(nativeIdentifier);
+        if (item instanceof AudioTrack track) return adaptNative(track);
+        if (item instanceof AudioPlaylist playlist) {
+          var tracks =
+              playlist.getTracks().stream().limit(getSearchLimit()).map(this::adaptNative).toList();
+          return new BasicAudioPlaylist(
+              playlist.getName(), tracks, null, playlist.isSearchResult());
+        }
+        if (item != null) return item;
+      } catch (RuntimeException error) {
+        if (Thread.currentThread().isInterrupted()) throw error;
+        log.debug("Native YouTube metadata failed for {}; using yt-dlp", identifier, error);
+      }
+    }
     var args = new ArrayList<>(List.of(getPath()));
     args.addAll(List.of(getCustomLoadArgs()));
     if (identifier.contains("list=")) {
@@ -136,6 +139,32 @@ public final class YtdlpSource extends YtdlpAudioSourceManager {
       Thread.currentThread().interrupt();
       throw new IOException("yt-dlp metadata request was cancelled.", error);
     }
+  }
+
+  private AudioTrack adaptNative(AudioTrack track) {
+    return adapt(new YtdlpAudioTrack(track.getInfo(), null, null, null, null, null, false, this));
+  }
+
+  InternalAudioTrack nativeTrack(AudioTrackInfo info) {
+    return nativeYoutube != null ? nativeYoutube.track(info) : null;
+  }
+
+  @Override
+  public void configureRequests(Function<RequestConfig, RequestConfig> configurator) {
+    super.configureRequests(configurator);
+    if (nativeYoutube != null) nativeYoutube.configureRequests(configurator);
+  }
+
+  @Override
+  public void configureBuilder(Consumer<HttpClientBuilder> configurator) {
+    super.configureBuilder(configurator);
+    if (nativeYoutube != null) nativeYoutube.configureBuilder(configurator);
+  }
+
+  @Override
+  public void shutdown() {
+    if (nativeYoutube != null) nativeYoutube.shutdown();
+    super.shutdown();
   }
 
   private JsonBrowser run(List<String> arguments, Duration timeout, String identifier)

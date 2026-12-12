@@ -9,30 +9,28 @@ import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
 import com.sedmelluq.discord.lavaplayer.tools.io.MessageInput;
 import com.sedmelluq.discord.lavaplayer.tools.io.MessageOutput;
 import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist;
-import com.sedmelluq.discord.lavaplayer.track.AudioReference;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackEndReason;
-import io.github.john9474.dizzybot.youtube.PreparationSource;
 import io.github.john9474.dizzybot.youtube.YtdlpSource;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @EnabledIfSystemProperty(named = "dizzybot.spotifyPlaybackLive", matches = "true")
 class PublicPlaylistPlaybackLiveTest {
-  @Test
-  void playsAnEncodedPublicPlaylistTrackThroughTheExistingMirror() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void playsAndSkipsEncodedPublicPlaylistTracksWithoutPreparation(boolean skip) throws Exception {
     var manager = new DefaultAudioPlayerManager();
     var source = new SpotifySource(new String[] {"ytsearch:%QUERY%"}, "", "", "GB");
     source.configure(manager);
     manager.registerSourceManager(source);
-    manager.registerSourceManager(new PreparationSource());
     manager.setTrackStuckThreshold(30_000);
     manager.registerSourceManager(
         new YtdlpSource(System.getProperty("dizzybot.ytdlpPath", "/usr/local/bin/yt-dlp")));
@@ -88,16 +86,6 @@ class PublicPlaylistPlaybackLiveTest {
             manager.decodeTrack(new MessageInput(new ByteArrayInputStream(bytes.toByteArray())))
                 .decodedTrack;
         assertEquals(track.getInfo().title, decoded.getInfo().title);
-        if (Boolean.getBoolean("dizzybot.spotifyPlaybackPrepared")) {
-          decoded =
-              assertInstanceOf(
-                  AudioTrack.class,
-                  manager.loadItemSync(
-                      new AudioReference(
-                          PreparationSource.PREFIX
-                              + Base64.getEncoder().encodeToString(bytes.toByteArray()),
-                          null)));
-        }
         long started = System.nanoTime();
         player.playTrack(decoded.makeClone());
         var firstFrame = new AtomicLong(-1);
@@ -116,21 +104,24 @@ class PublicPlaylistPlaybackLiveTest {
                   firstFrame.compareAndSet(
                       -1, Duration.ofNanos(System.nanoTime() - started).toMillis());
                   frames.incrementAndGet();
+                  if (skip && frames.get() >= 100) player.stopTrack();
                 }
               }
             });
-        assertEquals(AudioTrackEndReason.FINISHED, ended.get());
-        assertTrue(frames.get() > 100);
-        if (Boolean.getBoolean("dizzybot.spotifyPlaybackPrepared")) {
-          assertTrue(
-              firstFrame.get() < 5000, "Prepared playback should not repeat search/extraction");
+        assertEquals(
+            skip ? AudioTrackEndReason.STOPPED : AudioTrackEndReason.FINISHED, ended.get());
+        assertTrue(frames.get() >= 100);
+        if (Boolean.getBoolean("dizzybot.requireFastPlayback")) {
+          assertTrue(firstFrame.get() < 3000, "Cold start / skip exceeded 3 seconds");
         }
         System.out.println(
             "Decoded and played public Spotify track: "
                 + track.getInfo().title
                 + " (first frame: "
                 + firstFrame.get()
-                + " ms; finished naturally; frames: "
+                + " ms; end: "
+                + ended.get()
+                + "; frames: "
                 + frames.get()
                 + ")");
       }

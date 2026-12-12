@@ -96,7 +96,7 @@ class YtdlpProcessTest {
 
   @Test
   void usesBoundedRunnerForMetadataAndPlaybackWithPlaylistLimits() throws Exception {
-    var source = new YtdlpSource(command().get(0));
+    var source = new YtdlpSource(command().get(0), null);
     String[] args =
         command("metadata").subList(1, command("metadata").size()).toArray(String[]::new);
     source.setCustomLoadArgs(args);

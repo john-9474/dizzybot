@@ -522,37 +522,6 @@ async def test_exception_and_end_at_different_positions_advance_once() -> None:
     assert events == [(1, PlaybackEndReason.LOAD_FAILED, original.encoded)]
 
 
-async def test_prepared_mirror_is_used_and_keeps_spotify_queue_identity(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    audio = backend()
-    audio._ready = True
-    transport = FakeWavelinkPlayer(5)
-    audio._players[1] = transport  # type: ignore[assignment]
-    track = audio._track(playable("spotify", source="spotify"))
-    track.backend_data.extras = {"requester": 42}
-    mirror = playable("mirror", source="youtube")
-
-    async def fetch(identifier: str) -> list[wavelink.Playable]:
-        assert identifier == "dizzybot:prepare:" + track.backend_key
-        return [mirror]
-
-    monkeypatch.setattr(wavelink.Pool, "fetch_tracks", fetch)
-    await audio.prepare(1, track)
-    await audio.play(1, track, 75)
-    assert transport.played.encoded == mirror.encoded
-    assert transport.played.extras.requester == 42
-    assert (
-        audio._backend_key(SimpleNamespace(track=event_track(transport.played, 1000)))
-        == track.backend_key
-    )
-    await audio.prepare(1, track)
-    key, prepared, when = audio._prepared_tracks[1]
-    audio._prepared_tracks[1] = (key, prepared, when - 121)
-    await audio.play(1, track, 75)
-    assert transport.played.encoded == track.backend_key
-
-
 async def test_skip_after_server_finished_preserves_next_occurrence_of_same_song() -> None:
     audio = backend()
     audio._ready = True

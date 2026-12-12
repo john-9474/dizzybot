@@ -4,6 +4,8 @@ server:
 
 lavalink:
   plugins:
+    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
+      snapshot: false
     - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
       snapshot: false
   server:
@@ -32,7 +34,7 @@ lavalink:
     frameBufferDurationMs: 5000
     opusEncodingQuality: 10
     resamplingQuality: MEDIUM
-    # Prepare the next track during playback; retain a short recovery window for genuine stalls.
+    # Native playback starts immediately; retain a recovery bound for extractor fallback/stalls.
     trackStuckThresholdMs: 30000
     useSeekGhosting: true
     playerUpdateInterval: 5
@@ -45,6 +47,8 @@ lavalink:
       socketTimeoutMs: 5000
 
 plugins:
+  youtube:
+    enabled: false # Library only: the bundled source retains existing track encoding and fallback.
   lavasrc:
     providers:
       - "ytsearch:\"%ISRC%\""
@@ -111,5 +115,6 @@ logging:
     lavalink: INFO
     io.undertow.websockets.jsr: ERROR
     lavalink.server.config.SentryConfiguration: ERROR
+    dev.lavalink.youtube.http.YoutubeAccessTokenTracker: WARN
   request:
     enabled: false

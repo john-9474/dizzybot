@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from collections import Counter
 from collections.abc import Iterable
 from typing import Any, ClassVar
@@ -36,7 +35,6 @@ class DefaultAudioBackend(BaseAudioBackend):
         self._track_exceptions: dict[int, Counter[str]] = {}
         self._playback_tokens: dict[int, str] = {}
         self._stop_requested: set[str] = set()
-        self._prepared_tracks: dict[int, tuple[str, wavelink.Playable, float]] = {}
         self._ready = False
         self._client: Any | None = None
 
@@ -152,7 +150,6 @@ class DefaultAudioBackend(BaseAudioBackend):
         token = self._playback_tokens.pop(guild_id, None)
         if token:
             self._stop_requested.discard(token)
-        self._prepared_tracks.pop(guild_id, None)
         if player is not None and player.connected:
             await player.disconnect()
 
@@ -168,9 +165,6 @@ class DefaultAudioBackend(BaseAudioBackend):
         if not isinstance(track.backend_data, wavelink.Playable):
             raise AudioBackendError("The selected audio backend cannot play that track.")
         playable = track.backend_data
-        prepared = self._prepared_tracks.pop(guild_id, None)
-        if prepared and prepared[0] == track.backend_key and time.monotonic() - prepared[2] < 120:
-            playable = prepared[1]
         if track.source is Source.SOUNDCLOUD:
             playable = await self._refresh_soundcloud_track(track, playable)
         elif track.source is Source.RADIO:
@@ -195,19 +189,6 @@ class DefaultAudioBackend(BaseAudioBackend):
             if self._playback_tokens.get(guild_id) == token:
                 self._playback_tokens.pop(guild_id, None)
             raise
-
-    async def prepare(self, guild_id: int, track: Track) -> None:
-        if (
-            not track.backend_key
-            or track.is_stream
-            or track.source
-            not in {Source.YOUTUBE, Source.SPOTIFY, Source.APPLE_MUSIC, Source.TIDAL}
-        ):
-            return
-        loaded = await wavelink.Pool.fetch_tracks("dizzybot:prepare:" + track.backend_key)
-        candidates = loaded.tracks if isinstance(loaded, wavelink.Playlist) else loaded
-        if candidates and self.is_connected(guild_id):
-            self._prepared_tracks[guild_id] = (track.backend_key, candidates[0], time.monotonic())
 
     async def _refresh_soundcloud_track(
         self, track: Track, original: wavelink.Playable

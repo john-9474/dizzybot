@@ -4,14 +4,18 @@ import com.github.topi314.lavasrc.ExtendedAudioTrack;
 import com.github.topi314.lavasrc.ytdlp.YtdlpAudioTrack;
 import com.sedmelluq.discord.lavaplayer.container.matroska.MatroskaAudioTrack;
 import com.sedmelluq.discord.lavaplayer.container.mpeg.MpegAudioTrack;
+import com.sedmelluq.discord.lavaplayer.tools.ExceptionTools;
 import com.sedmelluq.discord.lavaplayer.tools.JsonBrowser;
 import com.sedmelluq.discord.lavaplayer.tools.Units;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.playback.LocalAudioTrackExecutor;
 import java.io.IOException;
 import java.net.URI;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 final class YtdlpTrack extends YtdlpAudioTrack {
+  private static final Logger log = LoggerFactory.getLogger(YtdlpTrack.class);
   private final YtdlpSource source;
 
   YtdlpTrack(ExtendedAudioTrack track, YtdlpSource source) {
@@ -50,6 +54,26 @@ final class YtdlpTrack extends YtdlpAudioTrack {
     if (trackInfo.isStream) {
       super.process(executor);
       return;
+    }
+    var nativeTrack = source.nativeTrack(trackInfo);
+    if (nativeTrack != null) {
+      try {
+        nativeTrack.setUserData(getUserData());
+        processDelegate(nativeTrack, executor);
+        return;
+      } catch (Exception error) {
+        // Never restart a partly heard song or turn a requested stop into a fallback.
+        if (executor.getAudioBuffer().hasReceivedFrames()
+            || Thread.currentThread().isInterrupted()
+            || ExceptionTools.findDeepException(error, InterruptedException.class) != null)
+          throw error;
+        Throwable cause = error;
+        while (cause.getCause() != null) cause = cause.getCause();
+        log.info(
+            "Native YouTube playback unavailable for {}; falling back to yt-dlp: {}",
+            trackInfo.identifier,
+            cause.toString());
+      }
     }
     var json = source.extract(trackInfo.uri);
     long delay = availabilityDelay(json, System.currentTimeMillis());
