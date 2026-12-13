@@ -19,7 +19,7 @@ dependencies = [
   "PyNaCl==1.6.2",
   "pydantic==2.13.5",
   "PyYAML==6.0.3",
-  "SQLAlchemy[asyncio]==2.1.4",
+  "SQLAlchemy[asyncio]==2.1.9",
   "wavelink==3.5.2",
 ]
 
